@@ -1143,11 +1143,12 @@ local function RegisterCast(cast: any)
 	))
 
 	local cosmetic = cast.RayInfo.CosmeticBulletObject
-	local activeArray = if cosmetic then activeInstancedCasts else activeInstancelessCasts
+	local isInstanced = cosmetic ~= nil
+	local activeArray = if isInstanced then activeInstancedCasts else activeInstancelessCasts
 	local index = #activeArray + 1
 	activeArray[index] = cast
 	cast._Index = index
-	cast._ActiveArray = activeArray
+	cast._IsInstanced = isInstanced
 	cast._Terminated = false
 	cast.CFrame = cast._SimulationCFrame * cast.Offset
 
@@ -1157,9 +1158,9 @@ local function RegisterCast(cast: any)
 end
 
 local function UnregisterCast(cast: any)
-	local activeArray = cast._ActiveArray
-	if activeArray then
-		local index = cast._Index
+	local index = cast._Index
+	if index ~= nil then
+		local activeArray = if cast._IsInstanced then activeInstancedCasts else activeInstancelessCasts
 		local lastIndex = #activeArray
 		if index ~= lastIndex then
 			local lastCast = activeArray[lastIndex]
@@ -1168,7 +1169,7 @@ local function UnregisterCast(cast: any)
 		end
 		activeArray[lastIndex] = nil
 		cast._Index = nil
-		cast._ActiveArray = nil
+		cast._IsInstanced = nil
 	end
 
 	if cast._Motor6D and Motor6DCacheInstance then

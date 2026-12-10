@@ -28,6 +28,73 @@ type CastVariants = RaycastVariant | BlockcastVariant | SpherecastVariant
 
 local ActiveCast = {}
 
+local function GetPosition(cast: any): Vector3
+	local state = cast.StateInfo
+	local trajectory = state.Trajectory
+	local elapsed = state.TotalRuntime - trajectory.StartTime
+	local timeSquared = elapsed * elapsed
+	local acceleration = trajectory.Acceleration
+
+	return trajectory.Origin
+		+ trajectory.InitialVelocity * elapsed
+		+ Vector3.new(
+			(acceleration.X * timeSquared) / 2,
+			(acceleration.Y * timeSquared) / 2,
+			(acceleration.Z * timeSquared) / 2
+		)
+end
+
+local function GetVelocity(cast: any): Vector3
+	local state = cast.StateInfo
+	local trajectory = state.Trajectory
+	return trajectory.InitialVelocity + trajectory.Acceleration * (state.TotalRuntime - trajectory.StartTime)
+end
+
+local function ModifyTransformation(
+	cast: any,
+	velocity: Vector3?,
+	acceleration: Vector3?,
+	position: Vector3?
+)
+	local state = cast.StateInfo
+	local trajectory = state.Trajectory
+	local currentPosition = GetPosition(cast)
+	local currentVelocity = GetVelocity(cast)
+
+	trajectory.Origin = position or currentPosition
+	trajectory.InitialVelocity = velocity or currentVelocity
+	trajectory.Acceleration = acceleration or trajectory.Acceleration
+	trajectory.StartTime = state.TotalRuntime
+	state.CancelHighResCast = true
+	BaseCast.CancelHighResResimulation(cast)
+end
+
+local ActiveCastMetatable = {
+	__index = function(cast, key)
+		if key == "Position" then
+			return GetPosition(cast)
+		elseif key == "Velocity" then
+			return GetVelocity(cast)
+		elseif key == "Acceleration" then
+			return cast.StateInfo.Trajectory.Acceleration
+		end
+
+		return nil
+	end,
+
+	__newindex = function(cast, key, value)
+		if key == "Position" then
+			ModifyTransformation(cast, nil, nil, value)
+		elseif key == "Velocity" then
+			ModifyTransformation(cast, value, nil, nil)
+		elseif key == "Acceleration" then
+			ModifyTransformation(cast, nil, value, nil)
+		else
+			rawset(cast, key, value)
+		end
+	end,
+}
+
 local function CloneCastParams(params: RaycastParams): RaycastParams
 	local clone: RaycastParams = RaycastParams.new()
 	clone.CollisionGroup = params.CollisionGroup
@@ -139,6 +206,7 @@ function ActiveCast.createCastData(
 		end
 	end
 
+	setmetatable(cast, ActiveCastMetatable)
 	return cast
 end
 
