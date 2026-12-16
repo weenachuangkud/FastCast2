@@ -6,58 +6,70 @@
 --!native
 --!optimize 2
 
--- Services
-
 local RS = game:GetService("RunService")
 
-local TypeDef = require(script.Parent:WaitForChild("TypeDefinitions"))
-local FastCastEnums = require(script.Parent:WaitForChild("FastCastEnums"))
-local Config = require(script.Parent:WaitForChild("Config"))
-local DebugLogging = Config.DebugLogging
+local FastCastModule = script.Parent
 
--- Constants
-local EnumCastTypes = FastCastEnums.CastType
+local TypeDef = require(FastCastModule:WaitForChild("TypeDefinitions"))
+local Config = require(FastCastModule:WaitForChild("Config"))
+local ActiveCast = require(FastCastModule:WaitForChild("ActiveCast"))
+local Motor6DCache = require(FastCastModule:WaitForChild("Motor6DCache"))
+
+local DebugLogging = Config.DebugLogging
+local CAST_TYPE_RAYCAST = 1
+local CAST_TYPE_BLOCKCAST = 2
+local CAST_TYPE_SPHERECAST = 3
+
+local HIGH_FIDELITY_BEHAVIOR_AUTOMATIC = 2
+local HIGH_FIDELITY_BEHAVIOR_ALWAYS = 3
+
 local DEFAULT_MAX_DISTANCE = 1000
 local FC_VIS_OBJ_NAME = "FastCastVisualizationObjects"
 
--- Variables
+local SerialSimulation = {}
 
-local casts_TotalRunTime = {} :: { [number]: number }
-local casts_DistanceCovered = {} :: { [number]: number }
-local casts_HighFidelitySegmentSize = {} :: { [number]: number }
-local casts_HighFidelityBehavior = {} :: { [number]: number }
-local casts_IsActivelySimulatingPierce = {} :: { [number]: boolean }
-local casts_IsActivelyResimulating = {} :: { [number]: boolean }
-local casts_CancelHighResCast = {} :: { [number]: boolean }
-local casts_Trajectory = {} :: { [number]: TypeDef.CastTrajectory }
-local casts_FastCastEventsConfig = {} :: { [number]: TypeDef.FastCastEventsConfig }
-local casts_VisualizeCasts = {} :: { [number]: boolean }
-local casts_VisualizeCastSettings = {} :: { [number]: TypeDef.VisualizeCastSettings }
-local casts_RayInfo = {} :: { [number]: TypeDef.CastRayInfo }
-local casts_UserData = {} :: { [number]: any }
-local casts_CFrame = {} :: { [number]: CFrame }
-local casts_CastType = {} :: { [number]: number }
-local casts_CastVariant = {} :: { [number]: CastVariants }
-local casts_MaxDistance = {} :: { [number]: number }
-local casts_ActiveMotor6Ds = {} :: { [number]: Motor6D }
-local casts_RayDisplacement = {} :: { [number]: number }
-
+-- ============================================================================
 -- Types
+-- ============================================================================
 
-type BlockcastVariant = { CastType: number, Size: Vector3 }
-type SpherecastVariant = { CastType: number, Radius: number }
-type CastVariants = BlockcastVariant | SpherecastVariant
-
-
-type RayVisualizerVariant = { castLength: number}
-type BlockVisualizerVariant = { size: Vector3 }
-type SphereVisualizerVariant = { radius: number }
-type CastVisualizerVariants = RayVisualizerVariant | BlockVisualizerVariant | SphereVisualizerVariant
-
-type QueuedEventData = {
-	eventType: string,
-	args: { any }
+type RaycastVariant = {
+	CastType: number
 }
+
+type BlockcastVariant = {
+	CastType: number,
+	Size: Vector3
+}
+
+type SpherecastVariant = {
+	CastType: number,
+	Radius: number
+}
+
+type CastVariants = RaycastVariant | BlockcastVariant | SpherecastVariant
+
+type RayVisualizerVariant = {
+	castLength: number
+}
+
+type BlockVisualizerVariant = {
+	size: Vector3
+}
+
+type SphereVisualizerVariant = {
+	radius: number
+}
+
+type CastVisualizerVariants =
+	RayVisualizerVariant
+	| BlockVisualizerVariant
+	| SphereVisualizerVariant
+
+--[[
+	Shoutout to DrSinek for some code
+]]
+local EPSILON = 1e-6
+local RAY_SEARCH_OFFSET = 1e-4
 
 type QueuedVisualizeCastData = {
 	castStartCFrame: CFrame,
@@ -70,41 +82,38 @@ type QueuedVisualizeHitData = {
 	sub: boolean
 }
 
--- queued things
+type QueuedVis = { any }
 
-local queuedEvents: { [number]: { QueuedEventData } } = {}
-local queuedVisualizes: { [number]: { QueuedVisualizeCastData | QueuedVisualizeHitData }} = {}
+-- ============================================================================
+-- State
+-- ============================================================================
 
-local castHandlers = {
-	[EnumCastTypes.Raycast] = function(
-		targetWorldRoot: WorldRoot,
-		origin: Vector3,
-		direction: Vector3,
-		params: RaycastParams
-	)
-		return targetWorldRoot:Raycast(origin, direction, params)
-	end,
-	[EnumCastTypes.Blockcast] = function(
-		targetWorldRoot: WorldRoot,
-		origin: Vector3,
-		direction: Vector3,
-		params: RaycastParams,
-		variant: BlockcastVariant
-	)
-		return targetWorldRoot:Blockcast(CFrame.new(origin), variant.Size, direction, params)
-	end,
-	[EnumCastTypes.Spherecast] = function(
-		targetWorldRoot: WorldRoot,
-		origin: Vector3,
-		direction: Vector3,
-		params: RaycastParams,
-		variant: SpherecastVariant
-	)
-		return targetWorldRoot:Spherecast(origin, variant.Radius, direction, params)
-	end
-}
+local activeInstancedCasts: { any } = {}
+local activeInstancelessCasts: { any } = {}
+local Motor6DCacheInstance: any = nil
 
--- Utils
+local CurrentMovementMode: "BulkMoveTo" | "Motor6D" = "BulkMoveTo"
+local MovementEnabled = false
+
+local queuedOnStep = {}
+local dispatchOnStep = {}
+local queuedLengthChanged = {}
+local dispatchLengthChanged = {}
+local queuedHit = {}
+local dispatchHit = {}
+local queuedPierced = {}
+local dispatchPierced = {}
+local queuedCastTerminating = {}
+local dispatchCastTerminating = {}
+
+local eventPool = {}
+
+local queuedVisualizes: { QueuedVis } = {}
+local queuedVisCount: number = 0
+
+-- ============================================================================
+-- Math
+-- ============================================================================
 
 local function GetPositionAtTime(
 	t: number,
@@ -112,799 +121,1448 @@ local function GetPositionAtTime(
 	initialVelocity: Vector3,
 	acceleration: Vector3
 ): Vector3
-	local force = Vector3.new(
-		(acceleration.X * t ^ 2) / 2,
-		(acceleration.Y * t ^ 2) / 2,
-		(acceleration.Z * t ^ 2) / 2
+	return origin
+		+ initialVelocity * t
+		+ acceleration * (t * t * 0.5)
+end
+
+local function GetVelocityAtTime(
+	t: number,
+	initialVelocity: Vector3,
+	acceleration: Vector3
+): Vector3
+	return initialVelocity + acceleration * t
+end
+
+-- ============================================================================
+-- Cast handlers
+-- ============================================================================
+
+local castHandlers = {
+	[CAST_TYPE_RAYCAST] = function(
+		worldRoot: WorldRoot,
+		origin: Vector3,
+		direction: Vector3,
+		params: RaycastParams
 	)
-	return origin + (initialVelocity * t) + force
-end
+		return worldRoot:Raycast(origin, direction, params)
+	end,
 
-local function GetVelocityAtTime(time: number, initialVelocity: Vector3, acceleration: Vector3): Vector3
-	return initialVelocity + acceleration * time
-end
+	[CAST_TYPE_BLOCKCAST] = function(
+		worldRoot: WorldRoot,
+		origin: Vector3,
+		direction: Vector3,
+		params: RaycastParams,
+		variant: BlockcastVariant
+	)
+		return worldRoot:Blockcast(
+			CFrame.new(origin),
+			variant.Size,
+			direction,
+			params
+		)
+	end,
 
-local function DebrisAdd(obj: Instance, Lifetime: number)
-	if not obj then
-		return
+	[CAST_TYPE_SPHERECAST] = function(
+		worldRoot: WorldRoot,
+		origin: Vector3,
+		direction: Vector3,
+		params: RaycastParams,
+		variant: SpherecastVariant
+	)
+		return worldRoot:Spherecast(
+			origin,
+			variant.Radius,
+			direction,
+			params
+		)
 	end
-	if Lifetime <= 0 then
+}
+
+-- ============================================================================
+-- Visualization
+-- ============================================================================
+
+local function DebrisAdd(obj: Instance, lifetime: number)
+	if lifetime <= 0 then
 		obj:Destroy()
 		return
 	end
 
-	task.delay(Lifetime, function()
-		obj:Destroy()
+	task.delay(lifetime, function()
+		if obj.Parent then
+			obj:Destroy()
+		end
 	end)
 end
 
-local function GetFastCastVisualizationContainer(): Instance
-	local fcVisualizationObjects = workspace.Terrain:FindFirstChild(FC_VIS_OBJ_NAME)
-	if fcVisualizationObjects then
-		return fcVisualizationObjects
+local function GetVisualizationContainer(): Instance
+	local container = workspace.Terrain:FindFirstChild(FC_VIS_OBJ_NAME)
+
+	if container then
+		return container
 	end
 
-	fcVisualizationObjects = Instance.new("Folder")
-	fcVisualizationObjects.Name = FC_VIS_OBJ_NAME
-	fcVisualizationObjects.Archivable = false
-	fcVisualizationObjects.Parent = workspace.Terrain
-	return fcVisualizationObjects
+	container = Instance.new("Folder")
+	container.Name = FC_VIS_OBJ_NAME
+	container.Archivable = false
+	container.Parent = workspace.Terrain
+
+	return container
 end
 
 local function DbgVisualizeRaySegment(
-	castStartCFrame: CFrame,
-	VisualizeCastSettings: TypeDef.VisualizeCastSettings,
+	startCFrame: CFrame,
+	settings: TypeDef.VisualizeCastSettings,
 	variant: RayVisualizerVariant
-): ConeHandleAdornment?
+)
 	local adornment = Instance.new("ConeHandleAdornment")
-	adornment.Adornee = workspace.Terrain
-	adornment.CFrame = castStartCFrame
-	adornment.Height = variant.castLength
-	adornment.Color3 = VisualizeCastSettings.Debug_SegmentColor
-	adornment.Radius = VisualizeCastSettings.Debug_SegmentSize
-	adornment.Transparency = VisualizeCastSettings.Debug_SegmentTransparency
-	adornment.Parent = GetFastCastVisualizationContainer()
 
-	DebrisAdd(adornment, VisualizeCastSettings.Debug_RayLifetime)
-	return adornment
+	adornment.Adornee = workspace.Terrain
+	adornment.CFrame = startCFrame
+	adornment.Height = variant.castLength
+	adornment.Color3 = settings.Debug_SegmentColor
+	adornment.Radius = settings.Debug_SegmentSize
+	adornment.Transparency = settings.Debug_SegmentTransparency
+	adornment.Parent = GetVisualizationContainer()
+
+	DebrisAdd(adornment, settings.Debug_RayLifetime)
 end
 
 local function DbgVisualizeBlockSegment(
-	castStartCFrame: CFrame,
-	VisualizeCastSetting: TypeDef.VisualizeCastSettings,
+	startCFrame: CFrame,
+	settings: TypeDef.VisualizeCastSettings,
 	variant: BlockVisualizerVariant
-): BoxHandleAdornment?
+)
 	local adornment = Instance.new("BoxHandleAdornment")
+
 	adornment.Adornee = workspace.Terrain
-	adornment.CFrame = castStartCFrame
-	--adornment.Height = castLength
-
+	adornment.CFrame = startCFrame
 	adornment.Size = variant.size
-	adornment.Color3 = VisualizeCastSetting.Debug_SegmentColor
-	adornment.Transparency = VisualizeCastSetting.Debug_SegmentTransparency
+	adornment.Color3 = settings.Debug_SegmentColor
+	adornment.Transparency = settings.Debug_SegmentTransparency
+	adornment.Parent = GetVisualizationContainer()
 
-	adornment.Parent = GetFastCastVisualizationContainer()
-
-	DebrisAdd(adornment, VisualizeCastSetting.Debug_RayLifetime)
-	return adornment
+	DebrisAdd(adornment, settings.Debug_RayLifetime)
 end
 
 local function DbgVisualizeSphereSegment(
-	castStartCFrame: CFrame,
-	VisualizeCastSetting: TypeDef.VisualizeCastSettings,
+	startCFrame: CFrame,
+	settings: TypeDef.VisualizeCastSettings,
 	variant: SphereVisualizerVariant
-): SphereHandleAdornment?
+)
 	local adornment = Instance.new("SphereHandleAdornment")
+
 	adornment.Adornee = workspace.Terrain
-	adornment.CFrame = castStartCFrame
-	--adornment.Height = castLength
+	adornment.CFrame = startCFrame
 	adornment.Radius = variant.radius
-	--adornment.Size = Vector3.new(size.X, size.Y, size.Z + castLength)
-	adornment.Color3 = VisualizeCastSetting.Debug_SegmentColor
-	adornment.Transparency = VisualizeCastSetting.Debug_SegmentTransparency
+	adornment.Color3 = settings.Debug_SegmentColor
+	adornment.Transparency = settings.Debug_SegmentTransparency
+	adornment.Parent = GetVisualizationContainer()
 
-	adornment.Parent = GetFastCastVisualizationContainer()
-
-	DebrisAdd(adornment, VisualizeCastSetting.Debug_RayLifetime)
-	return adornment
+	DebrisAdd(adornment, settings.Debug_RayLifetime)
 end
 
 local function DbgVisualizeHit(
-	atCF: CFrame,
+	atCFrame: CFrame,
 	wasPierce: boolean,
-	VisualizeCastSettings: TypeDef.VisualizeCastSettings
-): SphereHandleAdornment?
+	settings: TypeDef.VisualizeCastSettings
+)
 	local adornment = Instance.new("SphereHandleAdornment")
-	adornment.Adornee = workspace.Terrain
-	adornment.CFrame = atCF
-	-- Alert! someone is Mawining it!!!!!
-	adornment.Radius = (wasPierce == false) and VisualizeCastSettings.Debug_HitSize
-		or VisualizeCastSettings.Debug_RayPierceSize
-	adornment.Transparency = (wasPierce == false) and VisualizeCastSettings.Debug_HitTransparency
-		or VisualizeCastSettings.Debug_RayPierceTransparency
-	adornment.Color3 = (wasPierce == false) and VisualizeCastSettings.Debug_HitColor
-		or VisualizeCastSettings.Debug_RayPierceColor
-	adornment.Parent = GetFastCastVisualizationContainer()
 
-	DebrisAdd(adornment, VisualizeCastSettings.Debug_HitLifetime)
-	return adornment
+	adornment.Adornee = workspace.Terrain
+	adornment.CFrame = atCFrame
+
+	if wasPierce then
+		adornment.Radius = settings.Debug_RayPierceSize
+		adornment.Transparency = settings.Debug_RayPierceTransparency
+		adornment.Color3 = settings.Debug_RayPierceColor
+	else
+		adornment.Radius = settings.Debug_HitSize
+		adornment.Transparency = settings.Debug_HitTransparency
+		adornment.Color3 = settings.Debug_HitColor
+	end
+
+	adornment.Parent = GetVisualizationContainer()
+
+	DebrisAdd(adornment, settings.Debug_HitLifetime)
 end
 
 local Visualizers = {
-	[EnumCastTypes.Raycast] = DbgVisualizeRaySegment,
-	[EnumCastTypes.Blockcast] = DbgVisualizeBlockSegment,
-	[EnumCastTypes.Spherecast] = DbgVisualizeSphereSegment
+	[CAST_TYPE_RAYCAST] = DbgVisualizeRaySegment,
+	[CAST_TYPE_BLOCKCAST] = DbgVisualizeBlockSegment,
+	[CAST_TYPE_SPHERECAST] = DbgVisualizeSphereSegment
 }
 
--- SerialSimulation
+-- ============================================================================
+-- Visualization queues (pooled)
+-- ============================================================================
 
-local SerialSimulation = {}
-SerialSimulation.__index = SerialSimulation
-SerialSimulation.__type = "SerialSimulation"
+local visPool: { QueuedVis } = {}
+local visPoolCount = 0
 
-function SerialSimulation:Register(cast: any)
-	local id = cast.ID
-
-	casts_TotalRunTime[id] = cast.StateInfo.TotalRuntime or 0
-	casts_DistanceCovered[id] = 0
-	casts_HighFidelitySegmentSize[id] = cast.StateInfo.HighFidelitySegmentSize or 0.1
-	casts_HighFidelityBehavior[id] = cast.StateInfo.HighFidelityBehavior or 0
-	casts_IsActivelySimulatingPierce[id] = false
-	casts_IsActivelyResimulating[id] = false
-	casts_CancelHighResCast[id] = false
-	casts_Trajectory[id] = cast.StateInfo.Trajectory
-	casts_FastCastEventsConfig[id] = cast.StateInfo.FastCastEventsConfig
-	casts_VisualizeCasts[id] = cast.StateInfo.VisualizeCasts
-	casts_VisualizeCastSettings[id] = cast.StateInfo.VisualizeCastSettings
-	casts_RayInfo[id] = cast.RayInfo
-	casts_UserData[id] = cast.UserData
-	casts_CastType[id] = cast.CastVariant.CastType
-	casts_CastVariant[id] = cast.CastVariant
-	casts_MaxDistance[id] = cast.RayInfo.MaxDistance or DEFAULT_MAX_DISTANCE
-	table.insert(self.casts_ID, id)
-	self.casts_ID_Index[id] = #self.casts_ID
-
-	local position = GetPositionAtTime(
-		casts_TotalRunTime[id],
-		casts_Trajectory[id].Origin,
-		casts_Trajectory[id].InitialVelocity,
-		casts_Trajectory[id].Acceleration
-	)
-	casts_CFrame[id] = CFrame.new(position)
-
-	cast.CFrame = casts_CFrame[id]
-
-	if self.CurrentMovementMode == "Motor6D" and self.MovementEnabled then
-		local cosmeticPart = casts_RayInfo[id] and casts_RayInfo[id].CosmeticBulletObject
-		if cosmeticPart and self.BaseCastRef and self.BaseCastRef._GetMotor6D then
-			local motor6d = self.BaseCastRef:_GetMotor6D(cosmeticPart)
-			casts_ActiveMotor6Ds[id] = motor6d
-		end
+local function GetVis(): QueuedVis
+	visPoolCount += 1
+	if visPoolCount > #visPool then
+		visPool[visPoolCount] = { nil, nil, nil }
 	end
-
-	queuedEvents[id] = {}
+	return visPool[visPoolCount]
 end
 
-function SerialSimulation:Unregister(castID: number)
-	casts_TotalRunTime[castID] = nil
-	casts_DistanceCovered[castID] = nil
-	casts_HighFidelitySegmentSize[castID] = nil
-	casts_HighFidelityBehavior[castID] = nil
-	casts_IsActivelySimulatingPierce[castID] = nil
-	casts_IsActivelyResimulating[castID] = nil
-	casts_CancelHighResCast[castID] = nil
-	casts_Trajectory[castID] = nil
-	casts_FastCastEventsConfig[castID] = nil
-	casts_VisualizeCasts[castID] = nil
-	casts_VisualizeCastSettings[castID] = nil
-	casts_RayInfo[castID] = nil
-	casts_UserData[castID] = nil
-	casts_CFrame[castID] = nil
-	casts_CastType[castID] = nil
-	casts_CastVariant[castID] = nil
-	casts_RayDisplacement[castID] = nil
+local hitVisPool: { { any } } = {}
+local hitVisPoolCount = 0
+local segVisPool: { { any } } = {}
+local segVisPoolCount = 0
 
-	if casts_ActiveMotor6Ds[castID] then
-		if self.BaseCastRef and self.BaseCastRef._ReturnMotor6D then
-			self.BaseCastRef:_ReturnMotor6D(casts_ActiveMotor6Ds[castID])
-		end
-		casts_ActiveMotor6Ds[castID] = nil
+local function GetHitVisData(): { any }
+	hitVisPoolCount += 1
+	if hitVisPoolCount > #hitVisPool then
+		hitVisPool[hitVisPoolCount] = { nil :: any, false, false }
 	end
-
-	local idx = self.casts_ID_Index[castID]
-	if idx then
-		local lastID = self.casts_ID[#self.casts_ID]
-		self.casts_ID[idx] = lastID
-		self.casts_ID_Index[lastID] = idx
-		self.casts_ID[#self.casts_ID] = nil
-		self.casts_ID_Index[castID] = nil
-	end
-
-	queuedEvents[castID] = nil
-	queuedVisualizes[castID] = nil
+	return hitVisPool[hitVisPoolCount]
 end
 
-function SerialSimulation:SetMovementModeEnabled(enabled: boolean, mode: "BulkMoveTo" | "Motor6D")
-	local oldMode = self.CurrentMovementMode
-	self.CurrentMovementMode = mode
-	self.MovementEnabled = enabled
-
-	if oldMode == "Motor6D" and mode ~= "Motor6D" then
-		for id, motor6d in casts_ActiveMotor6Ds do
-			if self.BaseCastRef and self.BaseCastRef._ReturnMotor6D then
-				self.BaseCastRef:_ReturnMotor6D(motor6d)
-			end
-			casts_ActiveMotor6Ds[id] = nil
-		end
+local function GetSegVisData(): { any }
+	segVisPoolCount += 1
+	if segVisPoolCount > #segVisPool then
+		segVisPool[segVisPoolCount] = { nil :: any, false }
 	end
-
-	if mode == "Motor6D" and enabled and oldMode ~= "Motor6D" then
-		for _, id in self.casts_ID do
-			if not casts_ActiveMotor6Ds[id] then
-				local cosmeticPart = casts_RayInfo[id] and casts_RayInfo[id].CosmeticBulletObject
-				if cosmeticPart and self.BaseCastRef and self.BaseCastRef._GetMotor6D then
-					local motor6d = self.BaseCastRef:_GetMotor6D(cosmeticPart)
-					casts_ActiveMotor6Ds[id] = motor6d
-				end
-			end
-		end
-	end
+	return segVisPool[segVisPoolCount]
 end
 
-function SerialSimulation:QueueVisualize(castID: number, visualizeData: QueuedVisualizeCastData | QueuedVisualizeHitData)
-	if not casts_VisualizeCasts[castID] then
+local function ResetVisualPools()
+	visPoolCount = 0
+	hitVisPoolCount = 0
+	segVisPoolCount = 0
+end
+
+local function QueueVisualizeHit(cast: any, atCF: CFrame, wasPierce: boolean, sub: boolean)
+	if not cast.StateInfo.VisualizeCasts then
 		return
 	end
 
-	if not queuedVisualizes[castID] then
-		queuedVisualizes[castID] = {}
-	end
+	local data = GetHitVisData()
+	data[1] = atCF
+	data[2] = wasPierce
+	data[3] = sub
 
-	table.insert(queuedVisualizes[castID], visualizeData)
+	queuedVisCount += 1
+	local entry = GetVis()
+	entry[1] = cast
+	entry[2] = data
+	entry[3] = 1
+	queuedVisualizes[queuedVisCount] = entry
 end
 
-function SerialSimulation:FireQueuedVisualizes(unFiredVisualizes: { [number]: { QueuedVisualizeCastData | QueuedVisualizeHitData }})
-	local sortedIDs = {}
-	for id in unFiredVisualizes do
-		table.insert(sortedIDs, id)
+local function QueueVisualizeSegment(cast: any, castStartCFrame: CFrame, sub: boolean)
+	if not cast.StateInfo.VisualizeCasts then
+		return
 	end
-	table.sort(sortedIDs)
 
-	for _, castID in sortedIDs do
-		local visualizesList = unFiredVisualizes[castID]
-		if not visualizesList or not next(visualizesList) then
+	local data = GetSegVisData()
+	data[1] = castStartCFrame
+	data[2] = sub
+
+	queuedVisCount += 1
+	local entry = GetVis()
+	entry[1] = cast
+	entry[2] = data
+	entry[3] = 2
+	queuedVisualizes[queuedVisCount] = entry
+end
+
+local reusableVariant = {} :: CastVisualizerVariants
+
+local function FireQueuedVisualizes()
+	for i = 1, queuedVisCount do
+		local entry = queuedVisualizes[i]
+		local cast = entry[1]
+		local data = entry[2]
+		local dataTag = entry[3]
+
+		if not cast or not cast.StateInfo then
+			entry[1] = nil
+			entry[2] = nil
+			entry[3] = nil
 			continue
 		end
 
-		for _, visualizeData in visualizesList do
-			-- VisualizeHit
-			if visualizeData.atCF then
-				if DebugLogging.Hit and not visualizeData.wasPierce and not visualizeData.sub then
-					print("Hit was successful. Terminating.")
-				end
-				if DebugLogging.Pierced and visualizeData.wasPierce and not visualizeData.sub then
-					print("Piercing function returned TRUE to pierce this part.")
-				end
-				DbgVisualizeHit(visualizeData.atCF, visualizeData.wasPierce, casts_VisualizeCastSettings[castID])
-				continue
-			end
-			-- VisualizeCasts
-			if DebugLogging.Segment and visualizeData.sub then
-				print("Subcast visualization")
-			end
-			local castType = casts_CastType[castID]
-			local castVisualizer = Visualizers[castType]
-			if not castVisualizer then
-				continue
-			end
-			local visualizerVariant: CastVisualizerVariants
-			if castType == EnumCastTypes.Raycast then
-				visualizerVariant = { castLength = casts_RayDisplacement[castID] or 1 }
-			elseif castType == EnumCastTypes.Blockcast then
-				visualizerVariant = { size = (casts_CastVariant[castID] :: BlockcastVariant).Size }
-			else
-				visualizerVariant = { radius = (casts_CastVariant[castID] :: SpherecastVariant).Radius }
-			end
-			castVisualizer(visualizeData.castStartCFrame, casts_VisualizeCastSettings[castID], visualizerVariant)
-		end
-	end
-end
-
-function SerialSimulation:QueueEvent(castID: number, eventType: string, ...: any)
-	local args = { ... }
-	if not queuedEvents[castID] then
-		queuedEvents[castID] = {}
-	end
-	table.insert(queuedEvents[castID], {
-		eventType = eventType,
-		args = args
-	})
-end
-
-function SerialSimulation:FireQueuedEvents(unFiredEvents: { [number]: { QueuedEventData } })
-	local sortedIDs = {}
-	for id in unFiredEvents do
-		table.insert(sortedIDs, id)
-	end
-	table.sort(sortedIDs)
-
-	local eventsFunction = self.Events
-
-	for _, castID in sortedIDs do
-		local eventList = unFiredEvents[castID]
-		if not eventList or not next(eventList) then
+		local settings = cast.StateInfo.VisualizeCastSettings
+		if not settings then
+			entry[1] = nil
+			entry[2] = nil
+			entry[3] = nil
 			continue
 		end
 
-		for _, event in eventList do
-			local cast = self.ActivesRef[castID]
-			if not cast then
-				continue
+		if dataTag == 1 then
+			local atCF = data[1] :: CFrame
+			local wasPierce = data[2] :: boolean
+			local sub = data[3] :: boolean
+
+			if DebugLogging.Hit and not wasPierce and not sub then
+				print("Hit was successful. Terminating.")
+			end
+			if DebugLogging.Pierced and wasPierce and not sub then
+				print("Piercing function returned TRUE to pierce this part.")
 			end
 
-			local eventType: string = event.eventType
-			local args: { any } = event.args
-
-			local eventConfig = casts_FastCastEventsConfig[castID]
-
-			if eventType == "LengthChanged" then
-				local lastPoint = args[1]
-				local rayDir = args[2]
-				local rayDisplacement = args[3]
-				local segmentVelocity, CosmeticBulletObject = args[4], args[5]
-
-				if eventConfig and eventConfig.UseLengthChanged and eventsFunction.LengthChanged then
-					eventsFunction.LengthChanged(cast, lastPoint, rayDir, rayDisplacement, segmentVelocity, CosmeticBulletObject)
-				end
-
-			elseif eventType == "Hit" then
-				local result = args[1]
-				local velocity = args[2]
-				local cosmeticBulletObject = args[3]
-
-				if eventConfig and eventConfig.UseHit and eventsFunction.Hit then
-					eventsFunction.Hit(cast, result, velocity, cosmeticBulletObject)
-				end
-
-			elseif eventType == "Pierced" then
-				local result = args[1]
-				local velocity = args[2]
-				local cosmeticBulletObject = args[3]
-
-				if eventConfig and eventConfig.UsePierced and eventsFunction.Pierced then
-					eventsFunction.Pierced(cast, result, velocity, cosmeticBulletObject)
-				end
-
-			elseif eventType == "CastTerminating" then
-				self.BaseCastRef:_TerminateCast(castID, eventsFunction.CastTerminating)
-				self:Unregister(castID)
-			end
+			DbgVisualizeHit(atCF, wasPierce, settings)
+			entry[1] = nil
+			entry[2] = nil
+			entry[3] = nil
+			continue
 		end
+
+		local castStartCFrame = data[1] :: CFrame
+		local sub = data[2] :: boolean
+
+		if DebugLogging.Segment and sub then
+			print("Subcast visualization")
+		end
+
+		local castType = cast.CastVariant.CastType
+		local visualizer = Visualizers[castType]
+		if not visualizer then
+			entry[1] = nil
+			entry[2] = nil
+			entry[3] = nil
+			continue
+		end
+
+		if castType == CAST_TYPE_RAYCAST then
+			reusableVariant.castLength = cast._RayDisplacement or 1
+		elseif castType == CAST_TYPE_BLOCKCAST then
+			reusableVariant.size = cast.CastVariant.Size
+		else
+			reusableVariant.radius = cast.CastVariant.Radius
+		end
+
+		visualizer(castStartCFrame, settings, reusableVariant)
+		entry[1] = nil
+		entry[2] = nil
+		entry[3] = nil
 	end
 end
 
-function SerialSimulation:BulkMoveTo()
-	if self.CurrentMovementMode ~= "BulkMoveTo" or not self.MovementEnabled then
+-- ============================================================================
+-- Movement
+-- ============================================================================
+
+local bulkParts: { BasePart } = {}
+local bulkCframes: { CFrame } = {}
+local bulkCount = 0
+local previousBulkCount = 0
+local cosmeticFrame = 0
+
+local function ShouldUpdateCosmetics(): boolean
+	local interval = Config.CosmeticUpdateInterval or 1
+	if interval <= 1 then return true end
+	cosmeticFrame += 1
+	return cosmeticFrame % interval == 0
+end
+
+local function GetCosmeticCFrame(cast: any): CFrame
+	local baseCFrame = cast._SimulationCFrame
+	local offset = cast.Offset
+	if typeof(offset) == "CFrame" then
+		return baseCFrame * offset
+	end
+	return baseCFrame
+end
+
+local function BulkMoveTo()
+	if CurrentMovementMode ~= "BulkMoveTo" or not MovementEnabled then
+		return
+	end
+	if #activeInstancedCasts > 0 and not ShouldUpdateCosmetics() then
 		return
 	end
 
-	local parts = table.create(#self.casts_ID)
-	local cframes = table.create(#self.casts_ID)
-
-	for _, id in self.casts_ID do
-		local cosmeticPart = casts_RayInfo[id] and casts_RayInfo[id].CosmeticBulletObject
-		if cosmeticPart and cosmeticPart.Parent then
-			table.insert(parts, cosmeticPart)
-			table.insert(cframes, casts_CFrame[id])
+	bulkCount = 0
+	for _, cast in activeInstancedCasts do
+		local cosmetic = cast.RayInfo.CosmeticBulletObject
+		if cosmetic and cosmetic.Parent then
+			bulkCount += 1
+			bulkParts[bulkCount] = cosmetic
+			bulkCframes[bulkCount] = GetCosmeticCFrame(cast)
 		end
 	end
 
-	if #parts > 0 then
-		workspace:BulkMoveTo(parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
+	for i = bulkCount + 1, previousBulkCount do
+		bulkParts[i] = nil
+		bulkCframes[i] = nil
+	end
+	previousBulkCount = bulkCount
+	if bulkCount > 0 then
+		workspace:BulkMoveTo(bulkParts, bulkCframes, Enum.BulkMoveMode.FireCFrameChanged)
 	end
 end
 
-function SerialSimulation:UpdateMotor6Ds()
-	if self.CurrentMovementMode ~= "Motor6D" or not self.MovementEnabled then
+local function UpdateMotor6Ds()
+	if CurrentMovementMode ~= "Motor6D" or not MovementEnabled then
+		return
+	end
+	if not ShouldUpdateCosmetics() then
 		return
 	end
 
-	for id, motor6d in casts_ActiveMotor6Ds do
+	for _, cast in activeInstancedCasts do
+		local motor6d = cast._Motor6D
 		if motor6d and motor6d.Parent then
-			motor6d.Transform = casts_CFrame[id]
+			motor6d.Transform = GetCosmeticCFrame(cast)
 		end
 	end
 end
 
--- RS
-function SerialSimulation:SimulateCast(
-	id: number,
+-- ============================================================================
+-- Simulation helpers
+-- ============================================================================
+
+local function QueueHit(cast: any, result: RaycastResult, velocity: Vector3, sub: boolean)
+	local event = table.remove(eventPool)
+	if not event then event = {} end
+	event.cast = cast
+	event.result = result
+	event.velocity = velocity
+	event.cosmetic = cast.RayInfo.CosmeticBulletObject
+	table.insert(queuedHit, event)
+
+	QueueVisualizeHit(cast, CFrame.new(result.Position), false, sub)
+
+	local terminateEvent = table.remove(eventPool)
+	if not terminateEvent then terminateEvent = {} end
+	terminateEvent.cast = cast
+	table.insert(queuedCastTerminating, terminateEvent)
+end
+
+local function QueuePierce(cast: any, result: RaycastResult, velocity: Vector3, sub: boolean)
+	local event = table.remove(eventPool)
+	if not event then event = {} end
+	event.cast = cast
+	event.result = result
+	event.velocity = velocity
+	event.cosmetic = cast.RayInfo.CosmeticBulletObject
+	table.insert(queuedPierced, event)
+
+	QueueVisualizeHit(cast, CFrame.new(result.Position), true, sub)
+end
+
+local function ShouldPierce(cast: any, result: RaycastResult, velocity: Vector3, canPierce: TypeDef.CanPierceFunction?): boolean
+	if not canPierce or not cast.StateInfo then
+		return false
+	end
+	local shouldPierce = canPierce(cast, result, velocity, cast.RayInfo.CosmeticBulletObject)
+	return cast.StateInfo ~= nil and not cast._Destroying and shouldPierce
+end
+
+local function CastSegment(
+	cast: any,
+	pierceResults: { RaycastResult },
+	origin: Vector3,
+	displacement: Vector3,
+	velocity: Vector3,
+	worldRoot: WorldRoot,
+	castHandler: any,
+	canPierce: TypeDef.CanPierceFunction?
+): (RaycastResult?, boolean, number)
+	table.clear(pierceResults)
+	local direction = if displacement.Magnitude > EPSILON then displacement.Unit else Vector3.zero
+	local endpoint = origin + displacement + direction * RAY_SEARCH_OFFSET
+	local rayOrigin = origin
+	local lastResult: RaycastResult? = nil
+	local rayInfo = cast.RayInfo
+	local variant = cast.CastVariant
+
+	for _ = 1, cast.StateInfo.MaxPiercesPerStep do
+		local remainingDisplacement = endpoint - rayOrigin
+		if remainingDisplacement.Magnitude <= EPSILON then break end
+
+		local result = castHandler(worldRoot, rayOrigin, remainingDisplacement, rayInfo.Parameters, variant)
+		if not result then
+			return nil, false, #pierceResults
+		end
+
+		lastResult = result
+		if result.Instance == rayInfo.CosmeticBulletObject then
+			return result, false, #pierceResults
+		end
+
+		local shouldPierce = ShouldPierce(cast, result, velocity, canPierce)
+		if not cast.StateInfo or cast._Destroying then
+			return nil, false, #pierceResults
+		end
+		if not shouldPierce then
+			return result, true, #pierceResults
+		end
+
+		table.insert(pierceResults, result)
+		rayOrigin = result.Position + direction * RAY_SEARCH_OFFSET
+	end
+	return lastResult, false, #pierceResults
+end
+
+local function QueueSegmentPierces(cast: any, pierceResults: { RaycastResult }, velocity: Vector3, sub: boolean): number
+	local pierceCount = #pierceResults
+	for index = 1, pierceCount do
+		QueuePierce(cast, pierceResults[index], velocity, sub)
+	end
+	return pierceCount
+end
+
+-- ============================================================================
+-- Automatic high-fidelity resimulation
+-- ============================================================================
+
+local function ResimulateHit(
+	cast: any,
 	delta: number,
-	CanPiercefn: TypeDef.CanPierceFunction?
-)
-	if DebugLogging.Casting then
-		print("Casting for frame - SimulateCast")
-	end
-	local trajectory = casts_Trajectory[id]
+	lastDelta: number,
+	origin: Vector3,
+	initialVelocity: Vector3,
+	acceleration: Vector3,
+	targetWorldRoot: WorldRoot,
+	castHandler: any,
+	canPierce: TypeDef.CanPierceFunction?,
+	fallbackResult: RaycastResult,
+	fallbackVelocity: Vector3
+): boolean
 
-	local origin = trajectory.Origin
-	local totalDelta = casts_TotalRunTime[id] - trajectory.StartTime
-	local initialVelocity = trajectory.InitialVelocity
-	local acceleration = trajectory.Acceleration
+	cast.StateInfo.IsActivelyResimulating = true
 
-	local lastPoint = GetPositionAtTime(totalDelta, origin, initialVelocity, acceleration)
+	local rayDisplacement = cast._RayDisplacement
 
-	local lastDelta = casts_TotalRunTime[id] - trajectory.StartTime
+	local segmentCount = math.max(
+		1,
+		math.floor(
+			rayDisplacement
+				/ cast.StateInfo.HighFidelitySegmentSize
+		)
+	)
 
-	casts_TotalRunTime[id] += delta
+	local timeIncrement = delta / segmentCount
 
-	totalDelta = casts_TotalRunTime[id] - trajectory.StartTime
-
-	local currentTarget = GetPositionAtTime(totalDelta, origin, initialVelocity, acceleration)
-	local segmentVelocity = GetVelocityAtTime(totalDelta, initialVelocity, acceleration)
-	local totalDisplacement = currentTarget - lastPoint
-
-	local rayDir = totalDisplacement
-
-	local targetWorldRoot = casts_RayInfo[id].WorldRoot
-
-	local castHandler = castHandlers[casts_CastVariant[id].CastType]
-	local resultOfCast = castHandler(targetWorldRoot, lastPoint, rayDir, casts_RayInfo[id].Parameters, casts_CastVariant[id])
-
-	local point = currentTarget
-	local part: Instance? = nil
-
-	if resultOfCast ~= nil then
-		point = resultOfCast.Position
-		part = resultOfCast.Instance 
-	end
-
-	local rayDisplacement = (point - lastPoint).Magnitude
-	casts_RayDisplacement[id] = rayDisplacement
-
-	casts_CFrame[id] = (if rayDir ~= Vector3.new() then CFrame.new(lastPoint, lastPoint + rayDir) else CFrame.new(lastPoint)) * CFrame.new(0, 0, -rayDisplacement / 2)
-
-	self:QueueEvent(id, "LengthChanged", lastPoint, rayDir.Unit, rayDisplacement, segmentVelocity, casts_RayInfo[id].CosmeticBulletObject)
-
-	casts_DistanceCovered[id] += rayDisplacement
-
-	if delta > 0 then
-		self:QueueVisualize(
-			id,
-			{
-				castStartCFrame = CFrame.new(lastPoint, lastPoint+rayDir),
-				sub = false
-			} :: any
+	if DebugLogging.Calculation then
+		print(
+			"Performing subcast! Time increment: "
+				.. timeIncrement
+				.. ", num segments: "
+				.. segmentCount
 		)
 	end
 
-	-- NOTE: Please dont remove "part and"
-	-- Why? basically when part doesn't exist it will do nothing, but removing "part and" will break the logic
-	-- You can't do anything about it
-	if part and part ~= casts_RayInfo[id].CosmeticBulletObject then
-		if 
-			CanPiercefn == nil
-			or CanPiercefn(self.ActivesRef[id], resultOfCast, segmentVelocity, casts_RayInfo[id].CosmeticBulletObject) == false
-		then
+	local lastPierced = false
 
-			casts_IsActivelyResimulating[id] = false
+	for segmentIndex = 1, segmentCount do
+		if cast.StateInfo.CancelHighResCast then
+			cast.StateInfo.CancelHighResCast = false
+			break
+		end
 
-			if 
-				casts_HighFidelityBehavior[id] == FastCastEnums.HighFidelityBehavior.Automatic
-				and casts_HighFidelitySegmentSize[id] > 0 
-			then
-				casts_CancelHighResCast[id] = false
+		local subTime = lastDelta + timeIncrement * segmentIndex
 
-				if casts_IsActivelyResimulating[id] then
-					self:QueueEvent(id, "CastTerminating")
+		local subPosition = GetPositionAtTime(
+			subTime,
+			origin,
+			initialVelocity,
+			acceleration
+		)
 
-					warn(
-						"Cascading cast lag encountered! The caster attempted to perform a high fidelity cast before the previous one completed, resulting in exponential cast lag. Consider increasing HighFidelitySegmentSize."
-					)
-					return
-				end
+		local subVelocity = GetVelocityAtTime(
+			subTime,
+			initialVelocity,
+			acceleration
+		)
 
-				casts_IsActivelyResimulating[id] = true
+		local subDirection = subVelocity * timeIncrement
 
-				local numSegmentsDecimal = rayDisplacement / casts_HighFidelitySegmentSize[id]
-				local numSegmentsReal = math.floor(numSegmentsDecimal)
-				--local realSegmentLength = rayDisplacement / numSegmentsReal
+		-- Only offset after the previous subcast pierced
+		local subOrigin = if lastPierced
+			then subPosition + subVelocity.Unit * RAY_SEARCH_OFFSET
+			else subPosition
 
-				if numSegmentsReal == 0 then
-					numSegmentsReal = 1
-				end
+		lastPierced = false
 
-				local timeIncrement = delta / numSegmentsReal
-				local subHitFound = false
-
-				for segmentIndex = 1, numSegmentsReal do
-					if casts_CancelHighResCast[id] then
-						casts_CancelHighResCast[id] = false
-						break
-					end
-
-					local subPosition = GetPositionAtTime(
-						lastDelta + (timeIncrement * segmentIndex),
-						origin, 
-						initialVelocity, 
-						acceleration
-					)
-					local subVelocity = GetVelocityAtTime(
-						lastDelta + (timeIncrement * segmentIndex),
-						initialVelocity, 
-						acceleration
-					)
-					local subRayDir = subVelocity * timeIncrement
-					local subResult = castHandler(
-						targetWorldRoot,
-						subPosition,
-						subRayDir,
-						casts_RayInfo[id].Parameters,
-						casts_CastVariant[id]
-					)
-
-					--local subDisplacement = (subPosition - (subPosition + subVelocity)).Magnitude
-
-					if subResult ~= nil then
-						subHitFound = true
-
-						self:QueueVisualize(id, {
-							castStartCFrame = CFrame.new(subPosition, subPosition + subVelocity),
-							sub = true
-						} :: any)
-
-						--subDispalcement = (subPosition - subResult.Position).Magnitude
-
-						if 
-							CanPiercefn == nil
-							or CanPiercefn(self.ActivesRef[id], subResult, subVelocity, casts_RayInfo[id].CosmeticBulletObject) == false
-						then
-							casts_IsActivelyResimulating[id] = false
-							self:QueueEvent(id, "Hit", subResult, subVelocity, casts_RayInfo[id].CosmeticBulletObject)
-							self:QueueEvent(id, "CastTerminating")
-							self:QueueVisualize(id, {
-								atCF = CFrame.new(subResult.Position),
-								wasPierce = false,
-								sub = true
-							}:: any)
-
-							return
-						else
-							self:QueueEvent(id, "Pierced", subResult, subVelocity, casts_RayInfo[id].CosmeticBulletObject)
-							self:QueueVisualize(id, {
-								atCF = CFrame.new(subResult.Position),
-								wasPierce = true,
-								sub = true
-							}:: any)
-						end
-					else
-						self:QueueVisualize(id, {
-							castStartCFrame = CFrame.new(subPosition, subPosition+subVelocity),
-							sub = true
-						}:: any)
-					end
-				end
-				casts_IsActivelyResimulating[id] = false
-				if not subHitFound then
-					self:QueueEvent(id, "Hit", resultOfCast, segmentVelocity, casts_RayInfo[id].CosmeticBulletObject)
-					self:QueueVisualize(id, {
-						atCF = CFrame.new(point),
-						sub = false,
-						wasPierce = false
-					}:: any)
-					self:QueueEvent(id, "CastTerminating")
-					return
-				end
-			else
-				self:QueueEvent(id, "Hit", resultOfCast, segmentVelocity, casts_RayInfo[id].CosmeticBulletObject)
-				self:QueueVisualize(id, {
-					atCF = CFrame.new(point),
-					sub = false,
-					wasPierce = false
-				}:: any)
-				self:QueueEvent(id, "CastTerminating")
-
-				return
+		local subResult, subDidHit, subPierceCount = CastSegment(
+			cast,
+			cast._ResimPierceResults,
+			subOrigin,
+			subDirection,
+			subVelocity,
+			targetWorldRoot,
+			castHandler,
+			canPierce
+		)
+		if not cast.StateInfo or cast._Destroying then
+			if cast.StateInfo then
+				cast.StateInfo.IsActivelyResimulating = false
 			end
-		else
-			self:QueueEvent(id, "Pierced", resultOfCast, segmentVelocity, casts_RayInfo[id].CosmeticBulletObject)
-			self:QueueVisualize(id, {
-				atCF = CFrame.new(point),
-				sub = false,
-				wasPierce = true
-			}:: any)
-		end
-	end
-
-	if casts_DistanceCovered[id] >= casts_MaxDistance[id] then
-		if resultOfCast then
-			self:QueueEvent(id, "Hit", resultOfCast, segmentVelocity, casts_RayInfo[id].CosmeticBulletObject)
-			self:QueueVisualize(id, {
-				atCF = CFrame.new(point),
-				sub = false,
-				wasPierce = false
-			}:: any)
-		end
-		self:QueueEvent(id, "CastTerminating")
-	end
-end
-
-function SerialSimulation:UpdateCasts(delta: number)
-	for _, id in self.casts_ID do
-		if DebugLogging.Casting then
-			print("Casting for frame - UpdateCasts")
+			return true
 		end
 
-		if self.ActivesRef[id] and self.ActivesRef[id]._Destroying then
+		if cast.StateInfo.VisualizeCasts then
+			QueueVisualizeSegment(
+				cast,
+				CFrame.new(
+					subPosition,
+					subPosition + subVelocity
+				),
+				true
+			)
+		end
+
+		QueueSegmentPierces(cast, cast._ResimPierceResults, subVelocity, true)
+		lastPierced = subPierceCount > 0
+
+		if not subResult or not subDidHit then
 			continue
 		end
 
-		local Trajectory: TypeDef.CastTrajectory = casts_Trajectory[id]
+		cast.StateInfo.IsActivelyResimulating = false
 
-		if casts_HighFidelitySegmentSize[id] <= 0 then
-			casts_HighFidelitySegmentSize[id] = 0.1
-		end
+		QueueHit(
+			cast,
+			subResult,
+			subVelocity,
+			true
+		)
 
-		if casts_HighFidelityBehavior[id] == FastCastEnums.HighFidelityBehavior.Always then
-
-			if casts_IsActivelyResimulating[id] then
-				self:QueueEvent(id, "CastTerminating")
-				warn("Casading cast lag encountered! The caster attempted to perform a high fidelity cast before the previous one completed, resulting in exponential cast lag. Consider increasing HighFidelitySegmentSize.")
-				continue
-			end
-			casts_IsActivelyResimulating[id] = true
-
-			local origin = Trajectory.Origin
-			local totalDelta = casts_TotalRunTime[id] - Trajectory.StartTime
-			local initialVelocity = Trajectory.InitialVelocity
-			local acceleration = Trajectory.Acceleration
-
-			local lastPoint = GetPositionAtTime(totalDelta, origin, initialVelocity, acceleration)
-
-			casts_TotalRunTime[id] += delta
-
-			totalDelta = casts_TotalRunTime[id] - Trajectory.StartTime
-
-			local currentPoint = GetPositionAtTime(totalDelta, origin, initialVelocity, acceleration)
-			local currentVelocity = GetVelocityAtTime(totalDelta, initialVelocity, acceleration)
-			local totalDisplacement = currentPoint - lastPoint
-
-			local rayDir = totalDisplacement.Unit * currentVelocity.Magnitude * delta
-
-			local RayInfo = casts_RayInfo[id]
-			local targetWorldRoot = RayInfo.WorldRoot
-
-			local castHandler = castHandlers[casts_CastVariant[id].CastType]
-			local resultOfCast = castHandler(targetWorldRoot, lastPoint, rayDir, RayInfo.Parameters, casts_CastVariant[id])
-
-			local point = currentPoint
-			if resultOfCast ~= nil then
-				point = resultOfCast.Position
-			end
-
-			local rayDisplacement = (point - lastPoint).Magnitude
-			casts_TotalRunTime[id] -= delta
-
-			local numSegmentsDecimal = rayDisplacement / casts_HighFidelitySegmentSize[id]
-			local numSegmentsReal = math.floor(numSegmentsDecimal)
-			if numSegmentsReal == 0 then
-				numSegmentsReal = 1
-			end
-
-			local timeIncrement = delta / numSegmentsReal
-
-			if DebugLogging.Calculation then
-				print("Performing subcast! Time increment: " .. timeIncrement .. ", num segments: " .. numSegmentsReal)
-			end
-
-			local cast_nil = false
-			for segmentIndex = 1, numSegmentsReal do
-
-				-- In case when cast Destroyed or not exist
-				if self.ActivesRef[id] == nil then
-					cast_nil = true
-				end
-
-
-				if casts_CancelHighResCast[id] then
-					casts_CancelHighResCast[id] = false
-					break
-				end
-
-				if DebugLogging.Segment then
-					print("[" .. segmentIndex .. "] Subcast of time increment " .. timeIncrement)
-				end
-
-				self:SimulateCast(id, timeIncrement, self.Events.CanPierce)
-			end
-
-			if cast_nil then
-				casts_IsActivelyResimulating[id] = false
-				continue
-			end
-
-			-- Double check again
-			if self.ActivesRef[id] == nil then
-				casts_IsActivelyResimulating[id] = false
-				continue
-			end
-			casts_IsActivelyResimulating[id] = false
-		else
-			self:SimulateCast(id, delta, self.Events.CanPierce)
-		end
+		return true
 	end
 
-	-- Write-back SoA -> ActiveCast so ActivesRef[id] has current values
-	for _, id in self.casts_ID do
-		local cast = self.ActivesRef[id]
-		if cast then
-			cast.StateInfo.TotalRuntime = casts_TotalRunTime[id]
-			cast.StateInfo.DistanceCovered = casts_DistanceCovered[id]
-			cast.CFrame = casts_CFrame[id]
-		end
+	cast.StateInfo.IsActivelyResimulating = false
+
+	-- The original cast hit, but none of the
+	-- high-resolution subcasts did.
+	QueueHit(
+		cast,
+		fallbackResult,
+		fallbackVelocity,
+		false
+	)
+
+	return true
+end
+
+-- ============================================================================
+-- Single simulation step
+-- ============================================================================
+
+local function SimulateCast(
+	cast: any,
+	delta: number
+): boolean
+	if DebugLogging.Casting then
+		print("Casting for frame - SimulateCast")
 	end
 
-	-- Motor6D, BulkMoveTo, FireQueuedVisualizes, FireQueuedEvents
-	-- NOTE: Do not change these if you don't knows how it works
+	local trajectory = cast.StateInfo.Trajectory
+	local rayInfo = cast.RayInfo
+	local variant = cast.CastVariant
 
-	self:UpdateMotor6Ds()
-	self:BulkMoveTo()
+	local origin = trajectory.Origin
+	local initialVelocity = trajectory.InitialVelocity
+	local acceleration = trajectory.Acceleration
 
-	local eventsToProcess = queuedEvents
-	queuedEvents = {}
-	local visualizesToProcess = queuedVisualizes
-	queuedVisualizes = {}
+	local previousTime = cast.StateInfo.TotalRuntime - trajectory.StartTime
 
-	self:FireQueuedVisualizes(visualizesToProcess)
-	self:FireQueuedEvents(eventsToProcess)
+	local lastPoint = GetPositionAtTime(
+		previousTime,
+		origin,
+		initialVelocity,
+		acceleration
+	)
+
+	cast.StateInfo.TotalRuntime += delta
+
+	local currentTime = cast.StateInfo.TotalRuntime - trajectory.StartTime
+
+	local velocity = GetVelocityAtTime(
+		currentTime,
+		initialVelocity,
+		acceleration
+	)
+
+	-- p(t1)-p(t0) = (v0 + a*(t0+t1)/2)*(t1-t0).
+	-- Avoid a second position evaluation and cancellation of large world
+	-- coordinates. Use the actual elapsed interval after runtime rounding.
+	local displacement = (initialVelocity + acceleration * ((previousTime + currentTime) * 0.5))
+		* (currentTime - previousTime)
+	local displacementMagnitude = displacement.Magnitude
+
+	-- Do not simulate beyond MaxDistance. Clamping the displacement before
+	-- raycasting prevents a long frame from hitting something past the cast's
+	-- allowed range.
+	local remainingDistance = (cast.RayInfo.MaxDistance or DEFAULT_MAX_DISTANCE) - cast.StateInfo.DistanceCovered
+	if remainingDistance <= 0 then
+		do
+			local event = table.remove(eventPool)
+			if not event then event = {} end
+			event.cast = cast
+			table.insert(queuedCastTerminating, event)
+		end
+		return true
+	end
+
+	if displacementMagnitude > remainingDistance then
+		displacement = displacement.Unit * remainingDistance
+		displacementMagnitude = remainingDistance
+	end
+
+	if displacementMagnitude <= EPSILON then
+		cast.StateInfo.DistanceCovered += displacementMagnitude
+		return false
+	end
+
+	local worldRoot = rayInfo.WorldRoot
+	local handler = castHandlers[variant.CastType]
+
+	local canPiercefn = cast._Caster and cast._Caster.CanPierce
+	
+	local result, didHit = CastSegment(
+		cast,
+		cast._StepPierceResults,
+		lastPoint,
+		displacement,
+		velocity,
+		worldRoot,
+		handler,
+		canPiercefn
+	)
+	if not cast.StateInfo or cast._Destroying then
+		return true
+	end
+
+	local rayDisplacement = if result
+		then (result.Position - lastPoint).Magnitude
+		else displacementMagnitude
+
+	cast._RayDisplacement = rayDisplacement
+
+	-- Build the midpoint transform directly instead of multiplying two
+	-- CFrames. lookAlong avoids losing direction when origin + direction
+	-- rounds back to origin at large world coordinates.
+	local unitDirection = displacement / displacementMagnitude
+	cast._SimulationCFrame = CFrame.lookAlong(
+		lastPoint + unitDirection * (rayDisplacement * 0.5),
+		unitDirection
+	)
+
+	-- Keep the public cast transform in sync with the transform used to move
+	-- its cosmetic object. Offset is writable at runtime, so update this every
+	-- simulation step rather than only when the cast is registered.
+	if cast then
+		cast.CFrame = cast._SimulationCFrame * cast.Offset
+	end
+
+	do
+		local event = table.remove(eventPool)
+		if not event then event = {} end
+		event.cast = cast
+		event.lastPoint = lastPoint
+		event.unitDirection = unitDirection
+		event.rayDisplacement = rayDisplacement
+		event.velocity = velocity
+		event.cosmetic = rayInfo.CosmeticBulletObject
+		table.insert(queuedLengthChanged, event)
+	end
+
+	cast.StateInfo.DistanceCovered += rayDisplacement
+
+	if delta > 0 and cast.StateInfo.VisualizeCasts then
+		QueueVisualizeSegment(
+			cast,
+			CFrame.lookAlong(lastPoint, unitDirection),
+			false
+		)
+	end
+
+	-- Queue LengthChanged before this segment's Pierced/Hit events.
+	if not result then
+		QueueSegmentPierces(cast, cast._StepPierceResults, velocity, false)
+		if cast.StateInfo.DistanceCovered >= (cast.RayInfo.MaxDistance or DEFAULT_MAX_DISTANCE) then
+			do
+			local event = table.remove(eventPool)
+			if not event then event = {} end
+			event.cast = cast
+			table.insert(queuedCastTerminating, event)
+		end
+			return true
+		end
+		return false
+	end
+
+	if result.Instance == rayInfo.CosmeticBulletObject then
+		QueueSegmentPierces(cast, cast._StepPierceResults, velocity, false)
+		return false
+	end
+
+	if not didHit then
+		QueueSegmentPierces(cast, cast._StepPierceResults, velocity, false)
+		return false
+	end
+
+	-- ------------------------------------------------------------------------
+	-- Hit.
+	-- ------------------------------------------------------------------------
+
+	if cast.StateInfo.HighFidelityBehavior
+		== HIGH_FIDELITY_BEHAVIOR_AUTOMATIC
+		and cast.StateInfo.HighFidelitySegmentSize > 0
+	then
+		if cast.StateInfo.IsActivelyResimulating then
+			QueueSegmentPierces(cast, cast._StepPierceResults, velocity, false)
+			do
+				local event = table.remove(eventPool)
+				if not event then event = {} end
+				event.cast = cast
+				table.insert(queuedCastTerminating, event)
+			end
+
+			warn(
+				"Cascading cast lag encountered! "
+					.. "The caster attempted to perform a high fidelity "
+					.. "cast before the previous one completed. "
+					.. "Consider increasing HighFidelitySegmentSize."
+			)
+
+			return true
+		end
+
+		local lastDelta = previousTime
+
+		ResimulateHit(
+			cast,
+			delta,
+			lastDelta,
+			origin,
+			initialVelocity,
+			acceleration,
+			worldRoot,
+			handler,
+			canPiercefn,
+			result,
+			velocity
+		)
+
+		return true
+	end
+
+	QueueSegmentPierces(cast, cast._StepPierceResults, velocity, false)
+	QueueHit(
+		cast,
+		result,
+		velocity,
+		false
+	)
+	return true
 end
 
-function SerialSimulation.new()
-	local self = setmetatable({}, SerialSimulation)
-	self.Connection = nil
-	self.CurrentMovementMode = "BulkMoveTo"
-	self.MovementEnabled = true
-	self.Events = {}
-	self.BaseCastRef = nil
-	self.ActivesRef = nil
-	self.casts_ID = {}
-	self.casts_ID_Index = {}
-	return self
-end
+-- ============================================================================
+-- Always high-fidelity simulation
+-- ============================================================================
 
-function SerialSimulation:Init(baseCastRef: any, events: TypeDef.FastCastEvents)
-	self.BaseCastRef = baseCastRef
-	self.ActivesRef = baseCastRef.Actives
-	self.Events = events
-end
+local function SimulateAlwaysHighFidelity(
+	cast: any,
+	delta: number
+)
+	if cast.StateInfo.IsActivelyResimulating then
+		do
+			local event = table.remove(eventPool)
+			if not event then event = {} end
+			event.cast = cast
+			table.insert(queuedCastTerminating, event)
+		end
 
-function SerialSimulation:Start()
-	if self.Connection then 
-		warn("Already started")
+		warn(
+			"Cascading cast lag encountered! "
+				.. "The caster attempted to perform a high fidelity "
+				.. "cast before the previous one completed. "
+				.. "Consider increasing HighFidelitySegmentSize."
+		)
+
 		return
 	end
 
-	if RS:IsClient() then
-		self.Connection = RS.PreSimulation:Connect(function(delta: number)
-			self:UpdateCasts(delta)
-		end)
+	cast.StateInfo.IsActivelyResimulating = true
+
+	local trajectory = cast.StateInfo.Trajectory
+	local rayInfo = cast.RayInfo
+	local variant = cast.CastVariant
+
+	local origin = trajectory.Origin
+	local initialVelocity = trajectory.InitialVelocity
+	local acceleration = trajectory.Acceleration
+
+	local currentTime = cast.StateInfo.TotalRuntime - trajectory.StartTime
+
+	local lastPoint = GetPositionAtTime(
+		currentTime,
+		origin,
+		initialVelocity,
+		acceleration
+	)
+
+	-- Temporarily advance time to determine
+	-- the approximate distance for this frame.
+	cast.StateInfo.TotalRuntime += delta
+
+	local nextTime = cast.StateInfo.TotalRuntime - trajectory.StartTime
+
+	local currentPoint = GetPositionAtTime(
+		nextTime,
+		origin,
+		initialVelocity,
+		acceleration
+	)
+
+	local currentVelocity = GetVelocityAtTime(
+		nextTime,
+		initialVelocity,
+		acceleration
+	)
+
+	local totalDisplacement = currentPoint - lastPoint
+
+	local direction = totalDisplacement.Unit * currentVelocity.Magnitude * delta
+
+	local handler = castHandlers[variant.CastType]
+
+	local resultOfCast = handler(
+		rayInfo.WorldRoot,
+		lastPoint,
+		direction,
+		rayInfo.Parameters,
+		variant
+	)
+
+	local canPiercefn = cast._Caster and cast._Caster.CanPierce
+	local canPierceEnabled = canPiercefn ~= nil
+	
+	local endpoint = (resultOfCast and resultOfCast.Position) or currentPoint
+
+	local distance = (endpoint - lastPoint).Magnitude
+
+	cast.StateInfo.TotalRuntime -= delta
+
+	-- Ceiling guarantees each substep is no longer than the configured
+	-- segment size; floor can leave long segments and undermine Always mode.
+	local segmentCount = math.max(
+		1,
+		math.ceil(
+			distance
+				/ cast.StateInfo.HighFidelitySegmentSize
+		)
+	)
+
+	local timeIncrement = delta / segmentCount
+
+	if DebugLogging.Calculation then
+		print(
+			"Performing subcast! Time increment: "
+				.. timeIncrement
+				.. ", num segments: "
+				.. segmentCount
+		)
+	end
+
+	local substepStopped = false
+	for segmentIndex = 1, segmentCount do
+		if cast.StateInfo.CancelHighResCast then
+			cast.StateInfo.CancelHighResCast = false
+			break
+		end
+
+		if not cast.StateInfo or cast._Destroying then
+			if cast.StateInfo then
+				cast.StateInfo.IsActivelyResimulating = false
+			end
+			return
+		end
+
+		if DebugLogging.Segment then
+			print(
+				"["
+					.. segmentIndex
+					.. "] Subcast of time increment "
+					.. timeIncrement
+			)
+		end
+
+		-- Stop advancing the cast in this frame as soon as a substep hits
+		-- something or reaches MaxDistance.
+		local stopped = SimulateCast(cast, timeIncrement)
+
+		if not cast.StateInfo or cast._Destroying then
+			if cast.StateInfo then
+				cast.StateInfo.IsActivelyResimulating = false
+			end
+			return
+		end
+
+		if stopped then
+			substepStopped = true
+			break
+		end
+	end
+
+	cast.StateInfo.IsActivelyResimulating = false
+
+	-- The coarse cast already saw a non-pierceable obstacle. Normally a
+	-- refined substep reports it, but preserve that hit if rounding leaves
+	-- every refined substep short of the surface.
+	if resultOfCast and not substepStopped and not canPierceEnabled then
+		QueueHit(cast, resultOfCast, currentVelocity, false)
+	end
+end
+
+-- ============================================================================
+-- Cast storage and lifecycle
+-- ============================================================================
+
+local function RegisterCast(cast: any)
+	local state = cast.StateInfo
+	local trajectory = state.Trajectory
+
+	state.TotalRuntime = state.TotalRuntime or 0
+	state.DistanceCovered = 0
+	state.HighFidelitySegmentSize = state.HighFidelitySegmentSize or 0.1
+	state.HighFidelityBehavior = state.HighFidelityBehavior or 0
+	state.IsActivelySimulatingPierce = false
+	state.IsActivelyResimulating = false
+	state.CancelHighResCast = false
+
+	cast._StepPierceResults = {}
+	cast._ResimPierceResults = {}
+	cast._RayDisplacement = 0
+	cast._SimulationCFrame = CFrame.new(GetPositionAtTime(
+		state.TotalRuntime,
+		trajectory.Origin,
+		trajectory.InitialVelocity,
+		trajectory.Acceleration
+	))
+
+	local cosmetic = cast.RayInfo.CosmeticBulletObject
+	local isInstanced = cosmetic ~= nil
+	local activeArray = if isInstanced then activeInstancedCasts else activeInstancelessCasts
+	local index = #activeArray + 1
+	activeArray[index] = cast
+	cast._Index = index
+	cast._IsInstanced = isInstanced
+	cast._Terminated = false
+	cast.CFrame = cast._SimulationCFrame * cast.Offset
+
+	if cosmetic and CurrentMovementMode == "Motor6D" and MovementEnabled and Motor6DCacheInstance then
+		cast._Motor6D = Motor6DCacheInstance:Connect(cosmetic)
+	end
+end
+
+local function UnregisterCast(cast: any)
+	local index = cast._Index
+	if index ~= nil then
+		local activeArray = if cast._IsInstanced then activeInstancedCasts else activeInstancelessCasts
+		local lastIndex = #activeArray
+		if index ~= lastIndex then
+			local lastCast = activeArray[lastIndex]
+			activeArray[index] = lastCast
+			lastCast._Index = index
+		end
+		activeArray[lastIndex] = nil
+		cast._Index = nil
+		cast._IsInstanced = nil
+	end
+
+	if cast._Motor6D and Motor6DCacheInstance then
+		Motor6DCacheInstance:Disconnect(cast._Motor6D)
+		cast._Motor6D = nil
+	end
+end
+
+local function TerminateCastInternal(cast: any)
+	if not cast or not cast.StateInfo or cast._Terminated then
+		return
+	end
+	UnregisterCast(cast)
+	cast._Terminated = true
+	table.clear(cast)
+end
+
+local function SetMovementModeEnabled(enabled: boolean, mode: "BulkMoveTo" | "Motor6D")
+	local oldMode = CurrentMovementMode
+	CurrentMovementMode = mode
+	MovementEnabled = enabled
+
+	if oldMode == "Motor6D" and (mode ~= "Motor6D" or not enabled) then
+		for _, cast in activeInstancedCasts do
+			if cast._Motor6D and Motor6DCacheInstance then
+				Motor6DCacheInstance:Disconnect(cast._Motor6D)
+				cast._Motor6D = nil
+			end
+		end
+		if Motor6DCacheInstance then
+			Motor6DCacheInstance:Destroy()
+			Motor6DCacheInstance = nil
+		end
+	end
+
+	if mode == "Motor6D" and enabled then
+		if not Motor6DCacheInstance then
+			Motor6DCacheInstance = Motor6DCache.new()
+		end
+		for _, cast in activeInstancedCasts do
+			if not cast._Motor6D then
+				local cosmetic = cast.RayInfo.CosmeticBulletObject
+				if cosmetic then
+					cast._Motor6D = Motor6DCacheInstance:Connect(cosmetic)
+				end
+			end
+		end
+	end
+end
+
+local function UpdateCastArray(activeArray: { any }, delta: number)
+	local index = 1
+	while index <= #activeArray do
+		local cast = activeArray[index]
+		if not cast or not cast.StateInfo or cast._Destroying then
+			index += 1
+			continue
+		end
+
+		local state = cast.StateInfo
+		local maxLifetime = state.MaxLifetime
+		if maxLifetime ~= nil and state.TotalRuntime >= maxLifetime then
+			if not cast._TerminationQueued then
+				cast._Destroying = true
+				cast._TerminationQueued = true
+				local event = table.remove(eventPool)
+				if not event then event = {} end
+				event.cast = cast
+				table.insert(queuedCastTerminating, event)
+			end
+			index += 1
+			continue
+		end
+
+		if state.IsPaused then
+			index += 1
+			continue
+		end
+
+		if state.HighFidelitySegmentSize <= 0 then
+			state.HighFidelitySegmentSize = 0.1
+		end
+
+		local trajectory = state.Trajectory
+		cast.PreviousPosition = GetPositionAtTime(
+			state.TotalRuntime - trajectory.StartTime,
+			trajectory.Origin,
+			trajectory.InitialVelocity,
+			trajectory.Acceleration
+		)
+
+		if state.HighFidelityBehavior == HIGH_FIDELITY_BEHAVIOR_ALWAYS then
+			SimulateAlwaysHighFidelity(cast, delta)
+		else
+			SimulateCast(cast, delta)
+		end
+
+		if cast.StateInfo and not cast._Destroying then
+			cast.CFrame = GetCosmeticCFrame(cast)
+		end
+
+		if activeArray[index] == cast then
+			index += 1
+		end
+	end
+end
+
+-- ============================================================================
+-- Main update
+-- ============================================================================
+
+local function QueueOnStepFor(activeArray: { any }, delta: number)
+	for _, cast in activeArray do
+		local state = cast.StateInfo
+		local maxLifetime = state and state.MaxLifetime
+		if state
+			and not cast._Destroying
+			and not state.IsPaused
+			and (maxLifetime == nil or state.TotalRuntime < maxLifetime)
+			and state.Trajectory
+		then
+			local event = table.remove(eventPool)
+			if not event then event = {} end
+			event.cast = cast
+			event.delta = delta
+			table.insert(queuedOnStep, event)
+		end
+	end
+end
+
+local function QueueOnStepEvents(delta: number)
+	QueueOnStepFor(activeInstancedCasts, delta)
+	QueueOnStepFor(activeInstancelessCasts, delta)
+end
+
+local function FireQueuedOnStep()
+	local eventsToProcess = queuedOnStep
+	queuedOnStep = dispatchOnStep
+	dispatchOnStep = eventsToProcess
+	table.clear(queuedOnStep)
+
+	for i = 1, #eventsToProcess do
+		local event = eventsToProcess[i]
+		local cast = event.cast
+		if cast and cast.StateInfo then
+			local signal = cast._CasterEvents and cast._CasterEvents.OnStep
+			if signal and signal:HasListeners() then
+				signal:Fire(cast, event.delta)
+			end
+		end
+		table.clear(event)
+		eventsToProcess[i] = nil
+		table.insert(eventPool, event)
+	end
+	table.clear(eventsToProcess)
+end
+
+local function SimulateCasts(delta: number)
+	UpdateCastArray(activeInstancedCasts, delta)
+	UpdateCastArray(activeInstancelessCasts, delta)
+end
+
+local function FireQueuedLengthChanged()
+	local lengthEvents = queuedLengthChanged
+	queuedLengthChanged = dispatchLengthChanged
+	dispatchLengthChanged = lengthEvents
+	table.clear(queuedLengthChanged)
+	for i = 1, #lengthEvents do
+		local event = lengthEvents[i]
+		local cast = event.cast
+		if cast and cast.StateInfo then
+			local signal = cast._CasterEvents and cast._CasterEvents.LengthChanged
+			if signal and signal:HasListeners() then
+				signal:Fire(cast, event.lastPoint, event.unitDirection, event.rayDisplacement, event.velocity, event.cosmetic)
+			end
+		end
+		table.clear(event)
+		lengthEvents[i] = nil
+		table.insert(eventPool, event)
+	end
+	table.clear(lengthEvents)
+end
+
+local function FireQueuedHit()
+	local hitEvents = queuedHit
+	queuedHit = dispatchHit
+	dispatchHit = hitEvents
+	table.clear(queuedHit)
+	for i = 1, #hitEvents do
+		local event = hitEvents[i]
+		local cast = event.cast
+		if cast and cast.StateInfo then
+			local signal = cast._CasterEvents and cast._CasterEvents.Hit
+			if signal and signal:HasListeners() then
+				signal:Fire(cast, event.result, event.velocity, event.cosmetic)
+			end
+		end
+		table.clear(event)
+		hitEvents[i] = nil
+		table.insert(eventPool, event)
+	end
+	table.clear(hitEvents)
+end
+
+local function FireQueuedPierced()
+	local piercedEvents = queuedPierced
+	queuedPierced = dispatchPierced
+	dispatchPierced = piercedEvents
+	table.clear(queuedPierced)
+	for i = 1, #piercedEvents do
+		local event = piercedEvents[i]
+		local cast = event.cast
+		if cast and cast.StateInfo then
+			local signal = cast._CasterEvents and cast._CasterEvents.Pierced
+			if signal and signal:HasListeners() then
+				signal:Fire(cast, event.result, event.velocity, event.cosmetic)
+			end
+		end
+		table.clear(event)
+		piercedEvents[i] = nil
+		table.insert(eventPool, event)
+	end
+	table.clear(piercedEvents)
+end
+
+local function FireQueuedCastTerminating()
+	local terminatingEvents = queuedCastTerminating
+	queuedCastTerminating = dispatchCastTerminating
+	dispatchCastTerminating = terminatingEvents
+	table.clear(queuedCastTerminating)
+	for i = 1, #terminatingEvents do
+		local event = terminatingEvents[i]
+		local cast = event.cast
+		if cast and cast.StateInfo then
+			cast._Destroying = true
+			cast._TerminationQueued = false
+			local signal = cast._CasterEvents and cast._CasterEvents.CastTerminating
+			if signal and signal:HasListeners() then
+				signal:Fire(cast)
+			end
+			TerminateCastInternal(cast)
+		end
+		table.clear(event)
+		terminatingEvents[i] = nil
+		table.insert(eventPool, event)
+	end
+	table.clear(terminatingEvents)
+end
+
+local function ResetQueuesAndPools()
+	ResetVisualPools()
+	queuedVisCount = 0
+end
+
+local function UpdateCasts(delta: number)
+	-- 1. Simulation / OnStep
+	QueueOnStepEvents(delta)
+	FireQueuedOnStep()
+	SimulateCasts(delta)
+
+	-- 2. Visual movement
+	UpdateMotor6Ds()
+	BulkMoveTo()
+	FireQueuedVisualizes()
+
+	-- 3. Public events
+	FireQueuedLengthChanged()
+	FireQueuedHit()
+	FireQueuedPierced()
+	FireQueuedCastTerminating()
+
+	-- 4. Reset queues / pools
+	ResetQueuesAndPools()
+end
+
+-- ============================================================================
+-- Public API
+-- ============================================================================
+
+SerialSimulation.Connection = nil :: RBXScriptConnection?
+
+local function FireCastFire(caster: any, cast: any, origin: Vector3, direction: Vector3, velocity: Vector3 | number, behavior: TypeDef.FastCastBehavior)
+	local events = caster._events
+	local signal = events and events.CastFire
+	if signal and signal:HasListeners() then
+		signal:Fire(cast, origin, direction, velocity, behavior)
+	end
+end
+
+function SerialSimulation.Raycast(caster: any, origin: Vector3, direction: Vector3, velocity: Vector3 | number, behavior: TypeDef.FastCastBehavior)
+	local cast = ActiveCast.createCastData(SerialSimulation, origin, direction, velocity, behavior, { CastType = CAST_TYPE_RAYCAST } :: any)
+	cast.CasterId = caster.CasterId
+	cast._Caster = caster
+	cast._CasterEvents = caster._events
+	RegisterCast(cast)
+	FireCastFire(caster, cast, origin, direction, velocity, behavior)
+	return cast
+end
+
+function SerialSimulation.Blockcast(caster: any, origin: Vector3, size: Vector3, direction: Vector3, velocity: Vector3 | number, behavior: TypeDef.FastCastBehavior)
+	local cast = ActiveCast.createCastData(SerialSimulation, origin, direction, velocity, behavior, { CastType = CAST_TYPE_BLOCKCAST, Size = size } :: any)
+	cast.CasterId = caster.CasterId
+	cast._Caster = caster
+	cast._CasterEvents = caster._events
+	RegisterCast(cast)
+	FireCastFire(caster, cast, origin, direction, velocity, behavior)
+	return cast
+end
+
+function SerialSimulation.Spherecast(caster: any, origin: Vector3, radius: number, direction: Vector3, velocity: Vector3 | number, behavior: TypeDef.FastCastBehavior)
+	local cast = ActiveCast.createCastData(SerialSimulation, origin, direction, velocity, behavior, { CastType = CAST_TYPE_SPHERECAST, Radius = radius } :: any)
+	cast.CasterId = caster.CasterId
+	cast._Caster = caster
+	cast._CasterEvents = caster._events
+	RegisterCast(cast)
+	FireCastFire(caster, cast, origin, direction, velocity, behavior)
+	return cast
+end
+
+function SerialSimulation.DestroyCaster(caster: any)
+	local index = 1
+	while index <= #activeInstancedCasts do
+		local cast = activeInstancedCasts[index]
+		if cast._Caster == caster then
+			TerminateCastInternal(cast)
+		else
+			index += 1
+		end
+	end
+	index = 1
+	while index <= #activeInstancelessCasts do
+		local cast = activeInstancelessCasts[index]
+		if cast._Caster == caster then
+			TerminateCastInternal(cast)
+		else
+			index += 1
+		end
+	end
+end
+
+function SerialSimulation.QueueTerminate(cast: any)
+	if not cast or not cast.StateInfo or cast._Destroying or cast._TerminationQueued then
+		return
+	end
+	cast._Destroying = true
+	cast._TerminationQueued = true
+	local event = table.remove(eventPool)
+	if not event then event = {} end
+	event.cast = cast
+	table.insert(queuedCastTerminating, event)
+end
+
+function SerialSimulation.CancelHighResResimulation(cast: any)
+	if cast and cast.StateInfo and cast.StateInfo.IsActivelyResimulating then
+		cast.StateInfo.CancelHighResCast = true
+	end
+end
+
+function SerialSimulation.SetMovementModeEnabled(enabled: boolean, mode: "BulkMoveTo" | "Motor6D")
+	SetMovementModeEnabled(enabled, mode)
+end
+
+function SerialSimulation.Init(movementMode: ("BulkMoveTo" | "Motor6D")?)
+	if SerialSimulation.Connection then
+		warn("[FastCast2] SerialSimulation already initialized. Skipping.")
+		return
+	end
+	SetMovementModeEnabled(true, movementMode or "BulkMoveTo")
+	SerialSimulation.Start()
+end
+
+function SerialSimulation.Start()
+	if SerialSimulation.Connection then
+		return
+	end
+	if Config.SimulationMode == "Fixed" then
+		SerialSimulation.Connection = RS:BindToSimulation(function(dt)
+			UpdateCasts(dt)
+		end, Config.FixedSimulationFrequency)
 	else
-		self.Connection = RS.Heartbeat:Connect(function(delta: number)
-			self:UpdateCasts(delta)
-		end)
+		if RS:IsClient() then
+			SerialSimulation.Connection = RS.PreSimulation:Connect(UpdateCasts)
+		else
+			SerialSimulation.Connection = RS.Heartbeat:Connect(UpdateCasts)
+		end
 	end
 end
 
-function SerialSimulation:Stop()
-	if self.Connection then
-		self.Connection:Disconnect()
-		self.Connection = nil
+function SerialSimulation.Stop()
+	if SerialSimulation.Connection then
+		SerialSimulation.Connection:Disconnect()
+		SerialSimulation.Connection = nil
 	end
-end
-
--- Utils
-function SerialSimulation:_UpdateEvents(eventName: string, newEventfn: (...any) -> ())
-	self.Events[eventName] = newEventfn
 end
 
 return SerialSimulation
