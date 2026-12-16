@@ -67,7 +67,6 @@ A powerful modern projectile library
 local Signal = require(script:WaitForChild("Signal"))
 local TypeDef = require(script:WaitForChild("TypeDefinitions"))
 local DefaultConfigs = require(script:WaitForChild("DefaultConfigs"))
-local BaseCastSerial = require(script:WaitForChild("BaseCastSerial"))
 local SerialSimulation = require(script:WaitForChild("SerialSimulation"))
 
 -- Type Exports
@@ -98,8 +97,6 @@ export type ActiveBlockcastData = TypeDef.ActiveBlockcastData
 export type ActiveSpherecastData = TypeDef.ActiveSpherecastData
 
 -- Types
-type vaildcast = TypeDef.ActiveCastData | TypeDef.ActiveBlockcastData | TypeDef.ActiveSpherecastData
-
 -- Events exposed on a Caster as a Signal. Assigning a function to one of these
 -- names is equivalent to connecting that function to the underlying Signal.
 local SIGNAL_EVENTS = {
@@ -145,25 +142,6 @@ local function DestroyCasterSignals(self)
 	end
 
 	rawset(self, "CanPierce", nil)
-end
-
-local function RegisterCasterEvents(self)
-	local casterId = rawget(self, "CasterId")
-	local events = rawget(self, "_events")
-
-	if not casterId or not events then
-		return
-	end
-
-	BaseCastSerial.RegisterCaster(casterId, {
-		CastFire = events.CastFire,
-		OnStep = events.OnStep,
-		Pierced = events.Pierced,
-		Hit = events.Hit,
-		LengthChanged = events.LengthChanged,
-		CanPierce = rawget(self, "CanPierce"),
-		CastTerminating = events.CastTerminating,
-	})
 end
 
 local function IndexCaster(self, key)
@@ -222,14 +200,12 @@ local function NewIndexCaster(self, key, value)
 		else
 			warn("[FastCast2] Cannot set event '" .. tostring(key) .. "', expected a function or Signal")
 		end
-		RegisterCasterEvents(self)
 		return
 	end
 
 	if QUERY_EVENTS[key] then
 		if value == nil or type(value) == "function" then
 			rawset(self, key, value)
-			RegisterCasterEvents(self)
 		else
 			warn("[FastCast2] Cannot set CanPierce, expected a function")
 		end
@@ -277,68 +253,6 @@ FastCastSerial.__type = "FastCastSerial"
 
 -- Local functions
 
-local function GetPositionAtTime(
-	time: number,
-	origin: Vector3,
-	initialVelocity: Vector3,
-	acceleration: Vector3
-): Vector3
-	local force = Vector3.new(
-		(acceleration.X * time ^ 2) / 2,
-		(acceleration.Y * time ^ 2) / 2,
-		(acceleration.Z * time ^ 2) / 2
-	)
-	return origin + (initialVelocity * time) + force
-end
-
-local function GetVelocityAtTime(time: number, initialVelocity: Vector3, acceleration: Vector3): Vector3
-	return initialVelocity + acceleration * time
-end
-
---[[
-local function GetTrajectoryInfo(
-	cast: vaildcast,
-	index: number
-): { [number]: Vector3 }
-	local trajectory = cast.StateInfo.Trajectory
-	local duration = trajectory.EndTime ~= -1
-		and (trajectory.EndTime - trajectory.StartTime)
-		or (cast.StateInfo.TotalRuntime - trajectory.StartTime)
-
-	local origin = trajectory.Origin
-	local vel = trajectory.InitialVelocity
-	local accel = trajectory.Acceleration
-
-	return { GetPositionAtTime(duration, origin, vel, accel), GetVelocityAtTime(duration, vel, accel) }
-end
---]]
-
---[[
-local function GetLatestTrajectoryEndInfo(cast: vaildcast): { [number]: Vector3 }
-	return GetTrajectoryInfo(cast, 1)
-end
---]]
-
-local function ModifyTransformation(
-	cast: vaildcast,
-	velocity: Vector3?,
-	acceleration: Vector3?,
-	position: Vector3?
-)
-	local trajectory = cast.StateInfo.Trajectory
-
-	local t = cast.StateInfo.TotalRuntime - trajectory.StartTime
-	local currentPosition = GetPositionAtTime(t, trajectory.Origin, trajectory.InitialVelocity, trajectory.Acceleration)
-	local currentVelocity = GetVelocityAtTime(t, trajectory.InitialVelocity, trajectory.Acceleration)
-
-	trajectory.Origin = position or currentPosition
-	trajectory.InitialVelocity = velocity or currentVelocity
-	trajectory.Acceleration = acceleration or trajectory.Acceleration
-	trajectory.StartTime = cast.StateInfo.TotalRuntime
-	cast.StateInfo.CancelHighResCast = true
-	SerialSimulation.CancelHighResResimulation(cast.ID)
-end
-
 local function deepCopyTable(tbl: {any}): {any}
 	local newTable = {}
 	for i, v in tbl do
@@ -382,7 +296,7 @@ function FastCast.SetMovementModeEnabled(enabled: boolean, mode: "BulkMoveTo" | 
 		return
 	end
 
-	BaseCastSerial.SetMovementModeEnabled(enabled, mode)
+	SerialSimulation.SetMovementModeEnabled(enabled, mode)
 end
 
 --[=[
@@ -410,7 +324,7 @@ function FastCast.Init(movementMode: "BulkMoveTo" | "Motor6D"?)
 		return
 	end
 
-	BaseCastSerial.Init(movementMode)
+	SerialSimulation.Init(movementMode)
 	RuntimeInitialized = true
 end
 
@@ -434,7 +348,7 @@ function FastCastSerial:RaycastFire(
 		BehaviorData = FastCast.newBehavior()
 	end
 
-	return BaseCastSerial.Raycast(self, origin, direction, velocity, BehaviorData)
+	return SerialSimulation.Raycast(self, origin, direction, velocity, BehaviorData)
 end
 
 --[=[
@@ -458,7 +372,7 @@ function FastCastSerial:BlockcastFire(
 		BehaviorData = FastCast.newBehavior()
 	end
 
-	return BaseCastSerial.Blockcast(self, origin, Size, direction, velocity, BehaviorData)
+	return SerialSimulation.Blockcast(self, origin, Size, direction, velocity, BehaviorData)
 end
 
 --[=[
@@ -482,7 +396,7 @@ function FastCastSerial:SpherecastFire(
 		BehaviorData = FastCast.newBehavior()
 	end
 
-	return BaseCastSerial.Spherecast(self, origin, Radius, direction, velocity, BehaviorData)
+	return SerialSimulation.Spherecast(self, origin, Radius, direction, velocity, BehaviorData)
 end
 
 
@@ -496,7 +410,7 @@ function FastCastSerial:Destroy()
 		return
 	end
 
-	BaseCastSerial.Destroy(self)
+	SerialSimulation.DestroyCaster(self)
 	self.CasterId = nil
 	DestroyCasterSignals(self)
 	setmetatable(self, nil)
@@ -504,164 +418,7 @@ function FastCastSerial:Destroy()
 	self.Destroy = function() end
 end
 
--- Utility Methods
-
---[=[
-
-Gets the velocity of an ActiveCast.
-
-	@method GetVelocityCast
-	@param cast vaildcast -- The active cast to get the velocity of.
-	@within FastCast
-	@return Vector3 -- The current velocity of the ActiveCast.
-]=]
-function FastCast.GetVelocityCast(cast: vaildcast)
-	local currentTrajectory = cast.StateInfo.Trajectory
-	return GetVelocityAtTime(
-		cast.StateInfo.TotalRuntime - currentTrajectory.StartTime,
-		currentTrajectory.InitialVelocity,
-		currentTrajectory.Acceleration
-	)
-end
-
---[=[
-
-Gets the acceleration of an ActiveCast.
-
-	@method GetAccelerationCast
-	@param cast vaildcast -- The active cast to get the acceleration of.
-	@within FastCast
-	@return Vector3 -- The current acceleration of the ActiveCast.
-
-]=]
-function FastCast.GetAccelerationCast(cast: vaildcast)
-	return cast.StateInfo.Trajectory.Acceleration
-end
-
---[=[
-
-Gets the position of an ActiveCast.
-
-	@method GetPositionCast
-	@param cast vaildcast -- The active cast to get the position of.
-	@within FastCast
-	@return Vector3 -- The current position of the ActiveCast.
-]=]
-function FastCast.GetPositionCast(cast: vaildcast)
-	local currentTrajectory = cast.StateInfo.Trajectory
-	return GetPositionAtTime(
-		cast.StateInfo.TotalRuntime - currentTrajectory.StartTime,
-		currentTrajectory.Origin,
-		currentTrajectory.InitialVelocity,
-		currentTrajectory.Acceleration
-	)
-end
-
---[=[
-
-Sets the velocity of an ActiveCast to the specified Vector3.
-
-	@method SetVelocityCast
-	@param cast vaildcast -- The active cast to modify.
-	@param velocity Vector3 -- The new velocity to set.
-	@within FastCast
-
-]=]
-function FastCast.SetVelocityCast(cast: vaildcast, velocity: Vector3)
-	ModifyTransformation(cast, velocity, nil, nil)
-end
-
---[=[
-
-Sets the acceleration of an ActiveCast to the specified Vector3.
-
-	@method SetAccelerationCast
-	@param cast vaildcast -- The active cast to modify.
-	@param acceleration Vector3 -- The new acceleration to set.
-	@within FastCast
-
-]=]
-function FastCast.SetAccelerationCast(cast: vaildcast, acceleration: Vector3)
-	ModifyTransformation(cast, nil, acceleration, nil)
-end
-
---[=[
-	Sets the velocity of an active cast to a world-space velocity vector.
-	The cast keeps its current position, runtime, and accumulated distance.
-	@method SetVelocity
-	@param cast vaildcast
-	@param velocity Vector3
-	@within FastCast
-]=]
-function FastCast.SetVelocity(cast: vaildcast, velocity: Vector3)
-	FastCast.SetVelocityCast(cast, velocity)
-end
-
---[=[
-	Sets the acceleration of an active cast.
-	The cast keeps its current position, runtime, and accumulated distance.
-	@method SetAcceleration
-	@param cast vaildcast
-	@param acceleration Vector3
-	@within FastCast
-]=]
-function FastCast.SetAcceleration(cast: vaildcast, acceleration: Vector3)
-	FastCast.SetAccelerationCast(cast, acceleration)
-end
-
---[=[
-	Sets the position of an ActiveCast to the specified Vector3.
-
-	@method SetPositionCast
-	@param cast vaildcast -- The active cast to modify.
-	@param position Vector3 -- The new position to set.
-	@within FastCast
-]=]
-function FastCast.SetPositionCast(cast: vaildcast, position: Vector3)
-	ModifyTransformation(cast, nil, nil, position)
-end
-
---[=[
-
-Add position to an ActiveCast with the specified Vector3.
-
-	@method AddPositionCast
-	@param cast vaildcast -- The active cast to modify.
-	@param position Vector3 -- The new position to add.
-	@within FastCast
-
-]=]
-function FastCast.AddPositionCast(cast: vaildcast, position: Vector3)
-	FastCast.SetPositionCast(cast, FastCast.GetPositionCast(cast) + position)
-end
-
---[=[
-
-Add velocity to an ActiveCast with the specified Vector3.
-
-	@method AddVelocityCast
-	@param cast vaildcast -- The active cast to modify.
-	@param velocity Vector3 -- The new velocity to add.
-	@within FastCast
-
-]=]
-function FastCast.AddVelocityCast(cast: vaildcast, velocity: Vector3)
-	FastCast.SetVelocityCast(cast, FastCast.GetVelocityCast(cast) + velocity)
-end
-
---[=[
-
-Add acceleration to an ActiveCast with the specified Vector3.
-
-	@method AddAccelerationCast
-	@param cast vaildcast -- The active cast to modify.
-	@param acceleration Vector3 -- The new acceleration to add.
-	@within FastCast
-
-]=]
-function FastCast.AddAccelerationCast(cast: vaildcast, acceleration: Vector3)
-	FastCast.SetAccelerationCast(cast, FastCast.GetAccelerationCast(cast) + acceleration)
-end
+-- Cast lifecycle methods
 
 --[=[
 	Pauses an active cast without advancing its simulation time or trajectory.
@@ -703,17 +460,11 @@ end
 	Note: If EndTime is already set, the cast is already terminated and this function returns early.
 ]=]
 function FastCast.TerminateCast(cast: any)
-	-- A cast reference can outlive its simulation entry after natural termination.
-	-- _TerminateCast clears the table, so reject stale references before queuing.
-	if not cast or type(cast.ID) ~= "number" or cast._Destroying or cast._TerminationQueued then
+	if not cast or not cast.StateInfo or cast._Destroying or cast._TerminationQueued then
 		return
 	end
 
-	cast._Destroying = true
-	cast._TerminationQueued = true
-
-	-- QueueTerminate ignores casts that are already terminating.
-	SerialSimulation.QueueEvent(cast.ID, "CastTerminating")
+	SerialSimulation.QueueTerminate(cast)
 end
 
 -- Constructors
@@ -738,7 +489,6 @@ function FastCast.new()
 	}
 
 	setmetatable(fs, FastCastSerial)
-	RegisterCasterEvents(fs)
 	return fs
 end
 

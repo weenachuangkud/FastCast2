@@ -48,11 +48,11 @@ local Config = {
 
 **Type**: Script (runs in ServerScriptService)
 
-Same benchmark logic as the client, but runs on the server. It receives key commands from the client benchmark through a RemoteEvent; it does not read chat messages.
+Same benchmark logic as the client, but runs on the server. Press N in the client benchmark to switch input to the server, then use the same keyboard controls.
 
-To control the server benchmark, press N in the client benchmark to switch the input mode to **Server**, then use the same keys listed above.
+### Controls
 
-### Server command keys
+Switch to Server input mode with N, then use the same keys as the client benchmark:
 
 | Key | Action |
 |---------|--------|

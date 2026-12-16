@@ -37,6 +37,16 @@ end
 
 local BenchmarkInput = BenchmarkInputInstance :: RemoteEvent
 
+local BenchmarkInputInstance = ReplicatedStorage:FindFirstChild("FastCast2BenchmarkInput")
+if BenchmarkInputInstance then
+	assert(BenchmarkInputInstance:IsA("RemoteEvent"), "FastCast2BenchmarkInput must be a RemoteEvent")
+else
+	BenchmarkInputInstance = Instance.new("RemoteEvent")
+	BenchmarkInputInstance.Name = "FastCast2BenchmarkInput"
+	BenchmarkInputInstance.Parent = ReplicatedStorage
+end
+local BenchmarkInput = BenchmarkInputInstance :: RemoteEvent
+
 --// Configuration
 
 local Config = {
@@ -69,12 +79,6 @@ local CLEANUP_TIMEOUT = 5
 local FastCastModule = ReplicatedStorage:WaitForChild("FastCast2")
 
 local FastCast = require(FastCastModule)
-
-assert(type(FastCast.Init) == "function", "FastCast2 is missing FastCast.Init")
-assert(type(FastCast.new) == "function", "FastCast2 is missing FastCast.new")
-assert(type(FastCast.newBehavior) == "function", "FastCast2 is missing FastCast.newBehavior")
-assert(type(FastCast.TerminateCast) == "function", "FastCast2 is missing FastCast.TerminateCast")
-assert(type(FastCast.HighFidelityBehavior) == "table", "FastCast2 is missing HighFidelityBehavior")
 
 --// Projectile Objects
 
@@ -196,10 +200,8 @@ end
 
 local function createCaster()
 	local caster = FastCast.new()
-
-	connectCasterEvent(caster, "CastFire", onCastFire)
-	connectCasterEvent(caster, "CastTerminating", onCastTerminating)
-
+	caster.CastFire = onCastFire
+	caster.CastTerminating = onCastTerminating
 	return caster
 end
 
@@ -210,9 +212,8 @@ local function destroyCaster()
 		for _, cast in ActiveCasts do
 			local cosmetic = cast.RayInfo and cast.RayInfo.CosmeticBulletObject
 
-			if cosmetic and cosmetic.Parent then
-				cosmetic:Destroy()
-			end
+		if cast then
+			FastCast.TerminateCast(cast)
 		end
 
 		Caster:Destroy()
@@ -502,10 +503,7 @@ local function toggleMovementMode()
 	local nextMode = if Config.MovementMode == "BulkMoveTo" then "Motor6D" else "BulkMoveTo"
 	local setMovementModeEnabled = FastCast.SetMovementModeEnabled
 
-	if type(setMovementModeEnabled) ~= "function" then
-		warn("[FastCast2 Benchmark] This FastCast2 module does not expose FastCast.SetMovementModeEnabled. Change Config.MovementMode before starting the benchmark.")
-		return
-	end
+	FastCast.SetMovementModeEnabled(true, Config.MovementMode)
 
 	setMovementModeEnabled(true, nextMode)
 	Config.MovementMode = nextMode

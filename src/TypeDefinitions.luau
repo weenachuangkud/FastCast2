@@ -145,7 +145,7 @@ export type VisualizeCastSettings = {
 }
 
 --[=[
-	@type CasterSerial { CasterId: number, WorldRoot: WorldRoot, LengthChanged: Signal.Signal<OnLengthChangedFunction>, Hit: Signal.Signal<OnHitFunction>, CanPierce: CanPierceFunction?, Pierced: Signal.Signal<OnPiercedFunction>, CastTerminating: Signal.Signal<OnCastTerminatingFunction>, CastFire: Signal.Signal<OnCastFireFunction>, OnStep: Signal.Signal<OnStepFunction>, RaycastFire: (self: CasterSerial, Origin: Vector3, Direction: Vector3, Velocity: Vector3 | number, Behavior: FastCastBehavior?) -> ActiveCastData, BlockcastFire: (self: CasterSerial, Origin: Vector3, Size: Vector3, Direction: Vector3, Velocity: Vector3 | number, Behavior: FastCastBehavior?) -> ActiveBlockcastData, SpherecastFire: (self: CasterSerial, Origin: Vector3, Radius: number, Direction: Vector3, Velocity: Vector3 | number, Behavior: FastCastBehavior?) -> ActiveSpherecastData, Destroy: (self: CasterSerial) -> () }
+	@type CasterSerial { WorldRoot: WorldRoot, LengthChanged: Signal.Signal<OnLengthChangedFunction>, Hit: Signal.Signal<OnHitFunction>, CanPierce: CanPierceFunction?, Pierced: Signal.Signal<OnPiercedFunction>, CastTerminating: Signal.Signal<OnCastTerminatingFunction>, CastFire: Signal.Signal<OnCastFireFunction>, MovementMode: "BulkMoveTo" | "Motor6D"?, RaycastFire: (self: CasterSerial, Origin: Vector3, Direction: Vector3, Velocity: Vector3 | number, Behavior: FastCastBehavior?) -> (), BlockcastFire: (self: CasterSerial, Origin: Vector3, Size: Vector3, Direction: Vector3, Velocity: Vector3 | number, Behavior: FastCastBehavior?) -> (), SpherecastFire: (self: CasterSerial, Origin: Vector3, Radius: number, Direction: Vector3, Velocity: Vector3 | number, Behavior: FastCastBehavior?) -> (), Destroy: (self: CasterSerial) -> () }
 	@within TypeDefinitions
 
 	Represents the serial caster returned by FastCast.new(). Movement mode is configured globally with FastCast.SetMovementModeEnabled().
@@ -308,64 +308,79 @@ export type SphereCastRayInfo = {
 export type BaseCastData = { [string]: any }
 
 --[=[
-	@type ActiveCastData { Caster: BaseCastData, StateInfo: CastStateInfo, RayInfo: CastRayInfo, UserData: { [any]: any }, PreviousPosition: Vector3, _Destroying: boolean, _TerminationQueued: boolean, Type : "Raycast", CFrame: CFrame, ID: number }
+	@type ActiveCastData { Caster: BaseCastData, CasterId: number, StateInfo: CastStateInfo, RayInfo: CastRayInfo, UserData: { [any]: any }, PreviousPosition: Vector3, _Destroying: boolean, _TerminationQueued: boolean, Type : "Raycast", CFrame: CFrame }
 	@within TypeDefinitions	
 	
 	Represents an active cast data.
 ]=]
 export type ActiveCastData = {
 	Caster: BaseCastData,
+	CasterId: number,
 	StateInfo: CastStateInfo,
 	RayInfo: CastRayInfo,
 	UserData: { [any]: any },
 	PreviousPosition: Vector3,
+	Position: Vector3,
+	Velocity: Vector3,
+	Acceleration: Vector3,
+	_Index: number?,
+	_IsInstanced: boolean?,
 	Offset: CFrame,
 
 	_Destroying: boolean,
 	_TerminationQueued: boolean,
 	Type : "Raycast",
 	CFrame: CFrame,
-	ID: number
 }
 
 --[=[
-	@type ActiveCastData { Caster: BaseCastData, StateInfo: CastStateInfo, RayInfo: BlockCastRayInfo, UserData: { [any]: any }, PreviousPosition: Vector3, _Destroying: boolean, Type : "Blockcast", CFrame: CFrame, ID: number }
+	@type ActiveCastData { Caster: BaseCastData, CasterId: number, StateInfo: CastStateInfo, RayInfo: BlockCastRayInfo, UserData: { [any]: any }, PreviousPosition: Vector3, _Destroying: boolean, Type : "Blockcast", CFrame: CFrame }
 	@within TypeDefinitions	
 	
 	Represents an active block cast data.
 ]=]
 export type ActiveBlockcastData = {
 	Caster: BaseCastData,
+	CasterId: number,
 	StateInfo: CastStateInfo,
 	RayInfo: BlockCastRayInfo,
 	UserData: { [any]: any },
 	PreviousPosition: Vector3,
+	Position: Vector3,
+	Velocity: Vector3,
+	Acceleration: Vector3,
+	_Index: number?,
+	_IsInstanced: boolean?,
 	Offset: CFrame,
 
 	_Destroying: boolean,
 	Type : "Blockcast",
 	CFrame: CFrame,
-	ID: number
 }
 
 --[=[
-	@type ActiveCastData { Caster: BaseCastData, StateInfo: CastStateInfo, RayInfo: SphereCastRayInfo, UserData: { [any]: any }, PreviousPosition: Vector3, _Destroying: boolean, Type : "Spherecast", CFrame: CFrame, ID: number }
+	@type ActiveCastData { Caster: BaseCastData, CasterId: number, StateInfo: CastStateInfo, RayInfo: SphereCastRayInfo, UserData: { [any]: any }, PreviousPosition: Vector3, _Destroying: boolean, Type : "Spherecast", CFrame: CFrame }
 	@within TypeDefinitions	
 	
 	Represents an active sphere cast data.
 ]=]
 export type ActiveSpherecastData = {
 	Caster: BaseCastData,
+	CasterId: number,
 	StateInfo: CastStateInfo,
 	RayInfo: SphereCastRayInfo,
 	UserData: { [any]: any },
 	PreviousPosition: Vector3,
+	Position: Vector3,
+	Velocity: Vector3,
+	Acceleration: Vector3,
+	_Index: number?,
+	_IsInstanced: boolean?,
 	Offset: CFrame,
 
 	_Destroying: boolean,
 	Type : "Spherecast",
 	CFrame: CFrame,
-	ID: number
 }
 
 return {}
