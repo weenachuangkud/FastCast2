@@ -13,6 +13,7 @@ Fires projectiles and tracks frame-time statistics using keyboard controls.
 | Key | Action |
 |-----|--------|
 | P | Start benchmark |
+| N | Toggle input mode between Client and Server |
 | L | Increase projectile count by 500 |
 | K | Decrease projectile count by 500 (floor 0) |
 | U | Toggle Instanced / Instanceless |
@@ -53,7 +54,7 @@ Same benchmark logic as the client, but runs on the server. Press N in the clien
 
 Switch to Server input mode with N, then use the same keys as the client benchmark:
 
-| Command | Action |
+| Key | Action |
 |---------|--------|
 | p | Start benchmark |
 | l | Increase projectile count by 500 |
@@ -111,7 +112,8 @@ Throughput: xx.xx projectiles/s
 === DONE ===
 ```
 
-- **Elapsed / throughput** measure synchronous projectile creation and cleanup work.
+- **Creation elapsed / throughput** measure synchronous cast creation.
+- **Cleanup elapsed / throughput** include termination requests, simulation dispatch, and the CastTerminating callbacks that destroy cosmetic projectile instances.
 - **Average frame time** is calculated from every heartbeat during the simulation window; FPS is derived from that average.
 - **P50 / P95 / P99** expose frame-time spikes that an FPS average can hide (lower is better).
 - Each run uses the same random seed for repeatable projectile origins and directions.

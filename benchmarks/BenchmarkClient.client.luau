@@ -50,6 +50,7 @@ local Config = {
 
 --// Constants
 local BENCHMARK_COOLDOWN = 2.5
+local CLEANUP_TIMEOUT = 5
 local INPUT_MODE_TOGGLE_KEY = Enum.KeyCode.N
 
 --// Modules
@@ -108,6 +109,7 @@ CastBehavior.RaycastParams = CastParams
 
 local Caster
 local ActiveCasts = {}
+local ActiveCastCount = 0
 
 local IsBenchmarking = false
 
@@ -145,7 +147,8 @@ end
 --// Caster
 
 local function onCastFire(cast)
-	ActiveCasts[#ActiveCasts + 1] = cast
+	ActiveCasts[cast.ID] = cast
+	ActiveCastCount += 1
 end
 
 local function onCastTerminating(cast)
@@ -155,10 +158,20 @@ local function onCastTerminating(cast)
 		cosmetic:Destroy()
 	end
 
-	local index = table.find(ActiveCasts, cast)
+	if ActiveCasts[cast.ID] then
+		ActiveCasts[cast.ID] = nil
+		ActiveCastCount -= 1
+	end
+end
 
-	if index then
-		table.remove(ActiveCasts, index)
+local function connectCasterEvent(caster, eventName, callback)
+	local signal = caster[eventName]
+	local connect = signal and signal.Connect
+
+	if type(connect) == "function" then
+		connect(signal, callback)
+	else
+		caster[eventName] = callback
 	end
 end
 
@@ -171,11 +184,20 @@ end
 
 local function destroyCaster()
 	if Caster then
+		for _, cast in ActiveCasts do
+			local cosmetic = cast.RayInfo and cast.RayInfo.CosmeticBulletObject
+
+			if cosmetic and cosmetic.Parent then
+				cosmetic:Destroy()
+			end
+		end
+
 		Caster:Destroy()
 		Caster = nil
 	end
 
 	table.clear(ActiveCasts)
+	ActiveCastCount = 0
 end
 
 local function rebuildCaster()
@@ -304,15 +326,32 @@ end
 --// Cleanup
 
 local function cleanupCasts()
-	for i = #ActiveCasts, 1, -1 do
-		local cast = ActiveCasts[i]
+	local casts = {}
 
 		if cast then
 			FastCast.TerminateCast(cast)
 		end
 
-		ActiveCasts[i] = nil
+	local activeCount = #casts
+	local cleanupStarted = os.clock()
+
+	for _, cast in casts do
+		FastCast.TerminateCast(cast)
 	end
+
+	local deadline = os.clock() + CLEANUP_TIMEOUT
+
+	while ActiveCastCount > 0 and os.clock() < deadline do
+		task.wait()
+	end
+
+	if ActiveCastCount > 0 then
+		warn(("Timed out waiting for %d casts to terminate. Forcing caster cleanup."):format(ActiveCastCount))
+		destroyCaster()
+	end
+
+	local cleanupElapsed = os.clock() - cleanupStarted
+	return activeCount, cleanupElapsed
 end
 
 
@@ -362,22 +401,14 @@ local function benchmark()
 		-- Cleanup
 		printSeparator("CLEANUP")
 
-		local activeCount = #ActiveCasts
-		local cleanupStarted = os.clock()
-
-		cleanupCasts()
-
-		local cleanupElapsed = os.clock() - cleanupStarted
+		local activeCount, cleanupElapsed = cleanupCasts()
 
 		printOperationStats(
 			cleanupElapsed,
 			activeCount
 		)
 
-		-- Clear our references
-		table.clear(ActiveCasts)
-
-		-- Wait for FastCast to settle
+		-- Allow the frame and output to settle before the next run.
 		task.wait(BENCHMARK_COOLDOWN)
 
 		-- IMPORTANT:
@@ -400,11 +431,9 @@ local function benchmark()
 		warn("Benchmark error:")
 		warn(err)
 
-		-- Also recover from an error by creating a fresh caster
-		task.defer(function()
-			rebuildCaster()
-			print("Caster recovered after benchmark error.")
-		end)
+		-- Destroy any remaining cosmetic instances before discarding the caster.
+		rebuildCaster()
+		print("Caster recovered after benchmark error.")
 	end
 
 	print("IsBenchmarking =", IsBenchmarking)
@@ -439,13 +468,16 @@ local function toggleInstancing()
 end
 
 local function toggleMovementMode()
-	if Config.MovementMode == "BulkMoveTo" then
-		Config.MovementMode = "Motor6D"
-	else
-		Config.MovementMode = "BulkMoveTo"
+	local nextMode = if Config.MovementMode == "BulkMoveTo" then "Motor6D" else "BulkMoveTo"
+	local setMovementModeEnabled = FastCast.SetMovementModeEnabled
+
+	if type(setMovementModeEnabled) ~= "function" then
+		warn("[FastCast2 Benchmark] This FastCast2 module does not expose FastCast.SetMovementModeEnabled. Change Config.MovementMode before starting the benchmark.")
+		return
 	end
 
-	FastCast.SetMovementModeEnabled(true, Config.MovementMode)
+	setMovementModeEnabled(true, nextMode)
+	Config.MovementMode = nextMode
 
 	print(("MovementMode: %s"):format(Config.MovementMode))
 end
@@ -532,8 +564,8 @@ local function showControls()
 	print("X  - Cycle HighFidelityBehavior")
 	print(">  - Increase HighFidelitySegmentSize")
 	print("<  - Decrease HighFidelitySegmentSize")
-	print("N  - Toggle Client / Server input mode")
 	print("R  - Cycle Raycast / Blockcast / Spherecast")
+	print("N  - Toggle Client / Server input mode")
 	print("I  - Show benchmark info")
 	print("H  - Show controls")
 end
