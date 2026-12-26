@@ -87,12 +87,18 @@ Fire methods return the active cast so you can adjust its trajectory while it is
 ```lua
 local cast = caster:RaycastFire(origin, direction, speed, behavior)
 
--- Change its world-space velocity or acceleration during flight.
-FastCast2.SetVelocity(cast, newVelocity)
-FastCast2.SetAcceleration(cast, newAcceleration)
+-- Read the current trajectory.
+local position = cast.Position
+local velocity = cast.Velocity
+local acceleration = cast.Acceleration
+
+-- Change the trajectory during flight.
+cast.Velocity = newVelocity
+cast.Acceleration = newAcceleration
+cast.Position += Vector3.new(0, 10, 0)
 ```
 
-These setters preserve the cast's current position, simulation runtime, and distance already covered. Changes take effect on the next simulation update. They are useful for guided or homing projectiles.
+Direct property changes are detected on the next simulation update. The cast's current simulation runtime and distance already covered are preserved. This is useful for guided or homing projectiles.
 
 ## Runtime lifecycle
 
@@ -161,7 +167,7 @@ FastCast2.Init("BulkMoveTo") -- movementMode
  
 -- Events (can be set before Init)
 Caster.Hit = function(cast, result, velocity, bullet)
-	print(("Hit [cast %d]: %s"):format(cast.ID, result.Instance.Name))
+	print("Hit:", result.Instance.Name)
 end
 
 -- Clean up cosmetics whether the cast hits or reaches MaxDistance.
@@ -180,7 +186,7 @@ local function fire()
 end
 
 Caster.CastFire = function(cast)
-	print("Cast created:", cast.ID)
+	print("Cast created:", cast)
 end
 
 -- Input
@@ -246,19 +252,18 @@ Config.CosmeticUpdateInterval = 3
 
 ### Per-step cast control
 
-Set `UseOnStep` on the behavior to enable a synchronous callback before each active cast's movement is simulated:
+Connect to `OnStep` to run a synchronous callback before each active cast's movement is simulated:
 
 ```lua
-behavior.FastCastEventsConfig.UseOnStep = true
-
 caster.OnStep = function(cast, deltaTime)
     -- Adjust the cast before the next movement step.
-    local velocity = FastCast2.GetVelocityCast(cast)
+    local velocity = cast.Velocity
+    cast.Velocity = newVelocity
     -- Use cast.UserData for per-projectile state, e.g. a homing target.
 end
 ```
 
-`OnStep` runs once per active cast per simulation update. Use it for homing, steering, or other custom trajectory logic. It is opt-in to avoid callback overhead for casts that do not need it. `LengthChanged` remains a movement notification intended for cosmetic updates and trails.
+`OnStep` runs once per active cast per simulation update when it has listeners. Use it for homing, steering, or other custom trajectory logic. `LengthChanged` remains a movement notification intended for cosmetic updates and trails.
 
 
 
@@ -295,23 +300,23 @@ Calling `PauseCast` or `ResumeCast` repeatedly is safe. Resuming a terminated ca
 
 ### Cast manipulation
 
-Modify active casts at runtime using the module-level `FastCast2` helpers:
+Read and modify an active cast through its properties:
 
 ```lua
 -- Read state
-local pos = FastCast2.GetPositionCast(cast)
-local vel = FastCast2.GetVelocityCast(cast)
-local accel = FastCast2.GetAccelerationCast(cast)
+local pos = cast.Position
+local vel = cast.Velocity
+local accel = cast.Acceleration
 
--- Modify state (automatically rebases trajectory)
-FastCast2.SetPositionCast(cast, Vector3.new(0, 50, 0))
-FastCast2.SetVelocityCast(cast, Vector3.new(0, 100, 0))
-FastCast2.SetAccelerationCast(cast, Vector3.new(0, -workspace.Gravity, 0))
+-- Modify state (trajectory is updated on the next simulation update)
+cast.Position = Vector3.new(0, 50, 0)
+cast.Velocity = Vector3.new(0, 100, 0)
+cast.Acceleration = Vector3.new(0, -workspace.Gravity, 0)
 
 -- Relative changes
-FastCast2.AddPositionCast(cast, Vector3.new(0, 10, 0))
-FastCast2.AddVelocityCast(cast, Vector3.new(0, 20, 0))
-FastCast2.AddAccelerationCast(cast, Vector3.new(0, -50, 0))
+cast.Position += Vector3.new(0, 10, 0)
+cast.Velocity += Vector3.new(0, 20, 0)
+cast.Acceleration += Vector3.new(0, -50, 0)
 
 -- Terminate a cast early (fires CastTerminating and cleans up)
 FastCast2.TerminateCast(cast)
