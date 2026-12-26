@@ -141,6 +141,7 @@ local queuedVisCount: number = 0
 
 local ActivesRef: any = nil
 local BaseCastRef: any = nil
+local CasterEventFlags: { [number]: { [number]: boolean } } = {}
 
 local CurrentMovementMode: "BulkMoveTo" | "Motor6D" = "BulkMoveTo"
 local MovementEnabled = false
@@ -534,6 +535,70 @@ end
 -- Event signatures have at most five payload values. Assign all slots so
 -- nil holes cannot leave stale references behind (the # operator is undefined
 -- for sparse arrays), and avoid select/vararg loops in the hot path.
+local function HasCasterEvent(casterId: number, eventType: number): boolean
+	local eventFlags = CasterEventFlags[casterId]
+	return eventFlags ~= nil and eventFlags[eventType] == true
+end
+
+local function HasCasterEventForCast(castID: number, eventType: number): boolean
+	local cast = ActivesRef and ActivesRef[castID]
+	return cast ~= nil and HasCasterEvent(cast.CasterId, eventType)
+end
+
+local PUBLIC_EVENT_CONFIG_NAMES = {
+	[EVT_LENGTH_CHANGED] = "UseLengthChanged",
+	[EVT_HIT] = "UseHit",
+	[EVT_PIERCED] = "UsePierced",
+	[EVT_CAST_TERMINATING] = "UseCastTerminating",
+	[EVT_ON_STEP] = "UseOnStep",
+}
+
+local MODULE_EVENT_CONFIG_NAMES = {
+	[EVT_LENGTH_CHANGED] = "UseLengthChanged",
+	[EVT_HIT] = "UseHit",
+	[EVT_PIERCED] = "UsePierced",
+}
+
+local MODULE_EVENT_NAMES = {
+	[EVT_LENGTH_CHANGED] = "LengthChanged",
+	[EVT_HIT] = "Hit",
+	[EVT_PIERCED] = "Pierced",
+}
+
+local function ShouldQueueEvent(castID: number, eventType: number): boolean
+	-- Terminating events also remove the cast from the main thread.
+	if eventType == EVT_CAST_TERMINATING then
+		return true
+	end
+
+	local castData = casts_Data[castID]
+	if not castData then
+		return false
+	end
+
+	local publicConfigName = PUBLIC_EVENT_CONFIG_NAMES[eventType]
+	local publicConfig = castData.FastCastEventsConfig
+	if publicConfigName
+		and publicConfig
+		and publicConfig[publicConfigName]
+		and HasCasterEventForCast(castID, eventType)
+	then
+		return true
+	end
+
+	local moduleConfigName = MODULE_EVENT_CONFIG_NAMES[eventType]
+	local moduleEventName = MODULE_EVENT_NAMES[eventType]
+	local moduleConfig = castData.FastCastEventsModuleConfig
+	local moduleEvents = castData.FastCastEvents
+
+	return moduleConfigName ~= nil
+		and moduleConfig ~= nil
+		and moduleConfig[moduleConfigName] == true
+		and moduleEventName ~= nil
+		and moduleEvents ~= nil
+		and type(moduleEvents[moduleEventName]) == "function"
+end
+
 local function QueueEvent(
 	castID: number,
 	eventType: number,
@@ -543,6 +608,10 @@ local function QueueEvent(
 	arg4: any,
 	arg5: any
 )
+	if not ShouldQueueEvent(castID, eventType) then
+		return
+	end
+
 	local args = GetArgs()
 	args[1] = arg1
 	args[2] = arg2
@@ -575,8 +644,9 @@ local function FireQueuedEvents()
 		local args = argsPool[i]
 
 		local cast = ActivesRef[castID]
+		local castData = casts_Data[castID]
 
-		if not cast then
+		if not cast or not castData then
 			continue
 		end
 
@@ -591,7 +661,10 @@ local function FireQueuedEvents()
 			local velocity = args[4]
 			local cosmetic = args[5]
 
-			if eventConfig and eventConfig.UseLengthChanged then
+			if eventConfig
+				and eventConfig.UseLengthChanged
+				and HasCasterEventForCast(castID, EVT_LENGTH_CHANGED)
+			then
 				batchCount += 1
 				local record = GetBatchRecord()
 				record[1] = EVT_LENGTH_CHANGED
@@ -621,7 +694,10 @@ local function FireQueuedEvents()
 			local velocity = args[2]
 			local cosmetic = args[3]
 
-			if eventConfig and eventConfig.UseHit then
+			if eventConfig
+				and eventConfig.UseHit
+				and HasCasterEventForCast(castID, EVT_HIT)
+			then
 				batchCount += 1
 				local record = GetBatchRecord()
 				record[1] = EVT_HIT
@@ -649,7 +725,10 @@ local function FireQueuedEvents()
 			local velocity = args[2]
 			local cosmetic = args[3]
 
-			if eventConfig and eventConfig.UsePierced then
+			if eventConfig
+				and eventConfig.UsePierced
+				and HasCasterEventForCast(castID, EVT_PIERCED)
+			then
 				batchCount += 1
 				local record = GetBatchRecord()
 				record[1] = EVT_PIERCED
@@ -676,7 +755,10 @@ local function FireQueuedEvents()
 			-- Public/main-thread OnStep notifications are dispatched after the
 			-- movement batch. Worker-module OnStep runs synchronously before
 			-- movement in UpdateCasts so it can steer the current simulation step.
-			if eventConfig and eventConfig.UseOnStep then
+			if eventConfig
+				and eventConfig.UseOnStep
+				and HasCasterEventForCast(castID, EVT_ON_STEP)
+			then
 				batchCount += 1
 				local record = GetBatchRecord()
 				record[1] = EVT_ON_STEP
@@ -697,6 +779,7 @@ local function FireQueuedEvents()
 
 			if eventConfig
 				and eventConfig.UseCastTerminating
+				and HasCasterEventForCast(castID, EVT_CAST_TERMINATING)
 			then
 				batchCount += 1
 				local record = GetBatchRecord()
@@ -1964,6 +2047,18 @@ end
 
 function ParallelSimulation.Register(cast: any)
 	ParallelSimulation_Register(cast)
+end
+
+function ParallelSimulation.SetCasterEvents(casterId: number, eventFlags: { [number]: boolean })
+	CasterEventFlags[casterId] = table.clone(eventFlags)
+end
+
+function ParallelSimulation.HasCasterEvent(casterId: number, eventType: number): boolean
+	return HasCasterEvent(casterId, eventType)
+end
+
+function ParallelSimulation.UnregisterCaster(casterId: number)
+	CasterEventFlags[casterId] = nil
 end
 
 function ParallelSimulation.Unregister(castID: number)
