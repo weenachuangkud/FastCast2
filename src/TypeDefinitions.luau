@@ -15,6 +15,18 @@
 
 local Signal = require(script.Parent:WaitForChild("Signal"))
 
+export type FastCastEventsModule = ModuleScript
+
+export type FastCastEvents = {
+	CanPierce: CanPierceFunction,
+	Hit: OnHitFunction,
+	Pierced: OnPiercedFunction,
+	LengthChanged: OnLengthChangedFunction,
+	CastTerminating: OnCastTerminatingFunction,
+	CastFire: OnCastFireFunction,
+	OnStep: OnStepFunction?
+}
+
 --[=[
 	@type vaildcast ActiveCastData | ActiveBlockcastData | ActiveSpherecastData
 	@within TypeDefinitions
