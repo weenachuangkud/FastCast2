@@ -85,14 +85,49 @@ behavior.AutoIgnoreContainer = true
 behavior.VisualizeCasts = false
 ```
 
-Parallel-only event configuration:
+### Event configuration (Parallel)
+
+Parallel mode has two event delivery paths. Configure each path independently on the behavior.
+
+`FastCastEventsConfig` controls events delivered to the caster on the main thread:
 
 ```lua
-behavior.FastCastEventsConfig.UseOnStep = true
-behavior.FastCastEventsModuleConfig.UseOnStep = true
+behavior.FastCastEventsConfig = {
+    UseLengthChanged = true,
+    UseHit = true,
+    UsePierced = true,
+    UseCastTerminating = true,
+    UseCanPierce = true,
+    UseCastFire = true,
+    UseOnStep = true,
+}
 ```
 
-The first enables the main-thread caster `OnStep` signal. The second enables the worker-side `OnStep` callback in a FastCastEventsModule.
+`FastCastEventsModuleConfig` controls callbacks executed inside the worker Actor through your `FastCastEventsModule`:
+
+```lua
+behavior.FastCastEventsModuleConfig = {
+    UseLengthChanged = true,
+    UseHit = true,
+    UsePierced = true,
+    UseCastTerminating = true,
+    UseCanPierce = true,
+    UseCastFire = true,
+    UseOnStep = true,
+}
+```
+
+These flags are per-event opt-ins; `OnStep` is only one of the available events. They correspond to:
+
+- `UseLengthChanged` — projectile movement/length update.
+- `UseHit` — a cast hits and does not pierce.
+- `UsePierced` — a cast pierces an instance.
+- `UseCastTerminating` — a cast is about to terminate.
+- `UseCanPierce` — the callback that decides whether a hit can be pierced.
+- `UseCastFire` — a cast is initially fired.
+- `UseOnStep` — called before the cast's movement is simulated for that step.
+
+The first configuration routes events to the main-thread caster signals/callbacks. The second routes them to worker-side functions in the FastCastEventsModule. Enable only the events your game needs.
 
 ## ActiveCast
 
