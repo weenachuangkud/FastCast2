@@ -68,7 +68,7 @@ A powerful modern projectile library
 local RunService = game:GetService("RunService")
 
 -- Requires
-local Signal = require(script:WaitForChild("Signal"))
+local Signal = require(script.Parent:WaitForChild("Signal"))
 local TypeDef = require(script:WaitForChild("TypeDefinitions"))
 local DefaultConfigs = require(script:WaitForChild("DefaultConfigs"))
 local DispatcherModule = script:WaitForChild("FastCastVMs")
