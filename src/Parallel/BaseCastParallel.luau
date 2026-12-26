@@ -10,7 +10,7 @@ local FastCastEnums = require(FastCast2:WaitForChild("FastCastEnums"))
 local ActiveCast = require(FastCast2:WaitForChild("ActiveCast"))
 local TypeDef = require(FastCast2:WaitForChild("TypeDefinitions"))
 local ParallelSimulation = require(FastCast2:WaitForChild("ParallelSimulation"))
-local Motor6DCache = require(FastCast2:WaitForChild("Motor6DCache"))
+local Motor6DCache = require(FastCast2.Parent:WaitForChild("Motor6DCache"))
 
 local EnumCastTypes = FastCastEnums.CastType
 
