@@ -240,7 +240,7 @@ function BaseCast:Raycast(casterId: number, Origin: Vector3, Direction: Vector3,
 		CacheHolder = self.CacheHolder
 	}, NextProjectileID, Origin, Direction, Velocity, Behavior, eventModule, {
 		CastType = CAST_TYPE_RAYCAST
-	} :: any, true)
+	} :: any)
 	cast.CasterId = casterId
 	ParallelSimulation.Register(cast)
 	self.Actives[cast.ID] = cast
@@ -269,7 +269,7 @@ function BaseCast:Blockcast(casterId: number, Origin: Vector3, Size: Vector3, Di
 	}, NextProjectileID, Origin, Direction, Velocity, Behavior, eventModule, {
 		CastType = CAST_TYPE_BLOCKCAST,
 		Size = Size
-	} :: any, true)
+	} :: any)
 	cast.CasterId = casterId
 	ParallelSimulation.Register(cast)
 	self.Actives[cast.ID] = cast
@@ -298,7 +298,7 @@ function BaseCast:Spherecast(casterId: number, Origin: Vector3, Radius: number, 
 	}, NextProjectileID, Origin, Direction, Velocity, Behavior, eventModule, {
 		CastType = CAST_TYPE_SPHERECAST,
 		Radius = Radius
-	} :: any, true)
+	} :: any)
 	cast.CasterId = casterId
 	ParallelSimulation.Register(cast)
 	self.Actives[cast.ID] = cast
