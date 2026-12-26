@@ -1309,6 +1309,8 @@ local function UpdateCastArray(activeArray: { any }, delta: number)
 			continue
 		end
 
+		ApplyCastChanges(cast)
+
 		if state.IsPaused then
 			index += 1
 			continue
@@ -1317,8 +1319,6 @@ local function UpdateCastArray(activeArray: { any }, delta: number)
 		if state.HighFidelitySegmentSize <= 0 then
 			state.HighFidelitySegmentSize = 0.1
 		end
-
-		ApplyCastChanges(cast)
 
 		local trajectory = state.Trajectory
 		cast.PreviousPosition = GetPositionAtTime(

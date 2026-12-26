@@ -609,8 +609,8 @@ return function()
 				end, HIT_TIMEOUT)
 
 				expect.truthy(applied, "direct ActiveCast property assignments were not applied")
-				expect.equal(cast.Position ~= nil, true, "Position should remain readable")
-				expect.equal(cast.Velocity ~= nil, true, "Velocity should remain readable")
+				expect.equal(typeof(cast.Position), "Vector3", "Position should remain readable")
+				expect.equal(typeof(cast.Velocity), "Vector3", "Velocity should remain readable")
 				expect.equal(cast.Acceleration, acceleration, "Acceleration should remain readable")
 
 				FastCast.TerminateCast(cast)
