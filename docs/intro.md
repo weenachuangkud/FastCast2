@@ -45,8 +45,7 @@ FastCast2 includes both Serial and Parallel simulation backends. Choose one back
 
 - Highly customizable
 - Versatile projectile library
-- Serial simulation on the main thread
-- Parallel simulation across Actor workers
+- Parallel luau support
 - Easy to use and integrate
 - Raycast and Blockcast, Spherecast support
 - BulkMoveTo/Motor6D support
