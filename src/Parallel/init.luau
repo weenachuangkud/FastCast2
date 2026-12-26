@@ -115,13 +115,20 @@ local DEFAULT_CACHE_HOLDER = workspace
 
 -- Events exposed on a Caster as a Signal. Assigning a function to one of these
 -- names is equivalent to connecting that function to the underlying Signal.
-local SIGNAL_EVENTS = {
-	["CastFire"] = true,
-	["CastTerminating"] = true,
-	["Hit"] = true,
-	["Pierced"] = true,
-	["LengthChanged"] = true,
-	["OnStep"] = true
+local EVENT_TYPE_LENGTH_CHANGED = 1
+local EVENT_TYPE_HIT = 2
+local EVENT_TYPE_PIERCED = 3
+local EVENT_TYPE_CAST_TERMINATING = 4
+local EVENT_TYPE_ON_STEP = 5
+local EVENT_TYPE_CAST_FIRE = 6
+
+local SIGNAL_EVENT_TYPES = {
+	CastFire = EVENT_TYPE_CAST_FIRE,
+	CastTerminating = EVENT_TYPE_CAST_TERMINATING,
+	Hit = EVENT_TYPE_HIT,
+	Pierced = EVENT_TYPE_PIERCED,
+	LengthChanged = EVENT_TYPE_LENGTH_CHANGED,
+	OnStep = EVENT_TYPE_ON_STEP
 }
 
 -- CanPierce is a query (it has to return a boolean), so it stays a plain function.
@@ -203,8 +210,10 @@ local function IndexCaster(self, key)
 	return nil
 end
 
+local BindCasterEventSignal
+
 local function NewIndexCaster(self, key, value)
-	if SIGNAL_EVENTS[key] then
+	if SIGNAL_EVENT_TYPES[key] then
 		local events = rawget(self, "_events")
 		if not events then
 			events = NewCasterSignals()
@@ -227,6 +236,11 @@ local function NewIndexCaster(self, key, value)
 
 			legacy[key] = events[key]:Connect(value)
 		elseif Signal.is(value) then
+			local previousSignal = events[key]
+			if Signal.is(previousSignal) and previousSignal ~= value then
+				previousSignal:SetListenerFlagChanged(nil)
+			end
+
 			local legacy = rawget(self, "_legacy")
 			if legacy and legacy[key] then
 				legacy[key]:Disconnect()
@@ -234,6 +248,7 @@ local function NewIndexCaster(self, key, value)
 			end
 
 			events[key] = value
+			BindCasterEventSignal(self, key, value)
 		elseif value == nil then
 			local legacy = rawget(self, "_legacy")
 			if legacy and legacy[key] then
@@ -268,6 +283,40 @@ local DefaultFastCastEventsModule: ModuleScript? = nil
 local DestroyingCasters: { [number]: { caster: any, remaining: number } } = {}
 local TrackedCasts: { [Actor]: { [number]: any } } = {}
 local CastSyncConnection: RBXScriptConnection? = nil
+
+BindCasterEventSignal = function(caster, eventName: string, signal)
+	local eventType = SIGNAL_EVENT_TYPES[eventName]
+	signal:SetListenerFlagChanged(function(hasListeners: boolean)
+		if rawget(caster, "_destroying") then
+			return
+		end
+
+		local events = rawget(caster, "_events")
+		if not events or events[eventName] ~= signal then
+			return
+		end
+
+		local eventFlags = rawget(caster, "_eventFlags")
+		if eventFlags[eventType] == hasListeners then
+			return
+		end
+
+		eventFlags[eventType] = hasListeners
+		if RuntimeInitialized and not RuntimeDestroying and ParallelDispatcher then
+			ParallelDispatcher:DispatchAll("SetCasterEvents", caster.CasterId, table.clone(eventFlags))
+		end
+	end)
+end
+
+local function BindCasterEventSignals(caster)
+	local events = rawget(caster, "_events")
+	for eventName in SIGNAL_EVENT_TYPES do
+		local signal = events[eventName]
+		if Signal.is(signal) then
+			BindCasterEventSignal(caster, eventName, signal)
+		end
+	end
+end
 
 local function UntrackCast(cast: any)
 	local actor = cast and cast.Caster and cast.Caster.Actor
@@ -544,12 +593,21 @@ function FastCast.new()
 	local caster = {
 		CasterId = NextCasterId,
 		_events = NewCasterSignals(),
+		_eventFlags = {
+			[EVENT_TYPE_LENGTH_CHANGED] = false,
+			[EVENT_TYPE_HIT] = false,
+			[EVENT_TYPE_PIERCED] = false,
+			[EVENT_TYPE_CAST_TERMINATING] = false,
+			[EVENT_TYPE_ON_STEP] = false,
+			[EVENT_TYPE_CAST_FIRE] = false,
+		},
 		WorldRoot = workspace,
 		FastCastEventsModule = DefaultFastCastEventsModule,
 	}
 
 	setmetatable(caster, FastCastParallel)
 	CasterRegistry[caster.CasterId] = caster
+	BindCasterEventSignals(caster)
 	return caster
 end
 
@@ -722,6 +780,10 @@ function FastCast.Init(
 			SyncTrackedCasts()
 		end
 	end)
+
+	for casterId, caster in CasterRegistry do
+		ParallelDispatcher:DispatchAll("SetCasterEvents", casterId, table.clone(caster._eventFlags))
+	end
 
 	RuntimeMovementMode = movementMode or "BulkMoveTo"
 	DefaultFastCastEventsModule = FastCastEventsModule
