@@ -53,6 +53,7 @@ function ActiveCast.createCastData(
 	parallelData: ParallelCastData?
 ): any
 	local initialVelocity = if typeof(velocity) == "number" then direction * velocity else velocity
+	local initialOffset = behavior.InitialOffset or CFrame.identity
 
 	local cast = {
 		Caster = BaseCast,
@@ -117,7 +118,7 @@ function ActiveCast.createCastData(
 		Type = variant.CastType,
 		CastVariant = variant,
 		CFrame = CFrame.new(origin),
-		Offset = parallelData and initialOffset or nil,
+		Offset = initialOffset,
 		ID = parallelData and parallelData.ID or nil,
 		Mode = parallelData and "Parallel" or nil,
 	}
