@@ -6,13 +6,10 @@
 
 local FastCast2 = script.Parent
 
-local FastCastEnums = require(FastCast2:WaitForChild("FastCastEnums"))
 local ActiveCast = require(FastCast2:WaitForChild("ActiveCast"))
 local TypeDef = require(FastCast2:WaitForChild("TypeDefinitions"))
 local ParallelSimulation = require(FastCast2:WaitForChild("ParallelSimulation"))
 local Motor6DCache = require(FastCast2.Parent:WaitForChild("Motor6DCache"))
-
-local EnumCastTypes = FastCastEnums.CastType
 
 local BaseCast = {}
 BaseCast.__index = BaseCast
@@ -238,7 +235,7 @@ function BaseCast:Raycast(casterId: number, Origin: Vector3, Direction: Vector3,
 		SyncChange = SyncChanges,
 		CacheHolder = self.CacheHolder
 	}, NextProjectileID, Origin, Direction, Velocity, Behavior, eventModule, {
-		CastType = EnumCastTypes.Raycast
+		CastType = 1
 	} :: any, true)
 	cast.CasterId = casterId
 	ParallelSimulation.Register(cast)
@@ -266,7 +263,7 @@ function BaseCast:Blockcast(casterId: number, Origin: Vector3, Size: Vector3, Di
 		SyncChange = SyncChanges,
 		CacheHolder = self.CacheHolder
 	}, NextProjectileID, Origin, Direction, Velocity, Behavior, eventModule, {
-		CastType = EnumCastTypes.Blockcast,
+		CastType = 2,
 		Size = Size
 	} :: any, true)
 	cast.CasterId = casterId
@@ -295,7 +292,7 @@ function BaseCast:Spherecast(casterId: number, Origin: Vector3, Radius: number, 
 		SyncChange = SyncChanges,
 		CacheHolder = self.CacheHolder
 	}, NextProjectileID, Origin, Direction, Velocity, Behavior, eventModule, {
-		CastType = EnumCastTypes.Spherecast,
+		CastType = 3,
 		Radius = Radius
 	} :: any, true)
 	cast.CasterId = casterId
