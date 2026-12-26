@@ -39,8 +39,7 @@ function ActiveCast.createCastData(
 	velocity: Vector3 | number,
 	behavior: TypeDef.FastCastBehavior,
 	eventModule: TypeDef.FastCastEventsModule?,
-	variant: CastVariants,
-	_parallel: boolean?
+	variant: CastVariants
 ): any
 	local initialVelocity = if typeof(velocity) == "number" then direction * velocity else velocity
 	local initialOffset = behavior.InitialOffset or CFrame.identity
@@ -104,16 +103,14 @@ function ActiveCast.createCastData(
 		Offset = initialOffset,
 	}
 
-	if _parallel then
-		cast.StateInfo.FastCastEventsModuleConfig = {
+	cast.StateInfo.FastCastEventsModuleConfig = {
 			UseLengthChanged = behavior.FastCastEventsModuleConfig.UseLengthChanged,
 			UseHit = behavior.FastCastEventsModuleConfig.UseHit,
 			UsePierced = behavior.FastCastEventsModuleConfig.UsePierced,
 			UseCastTerminating = behavior.FastCastEventsModuleConfig.UseCastTerminating,
 			UseCanPierce = behavior.FastCastEventsModuleConfig.UseCanPierce,
 			UseOnStep = behavior.FastCastEventsModuleConfig.UseOnStep,
-		}
-	end
+	}
 
 	if variant.CastType == CAST_TYPE_BLOCKCAST then
 		cast.RayInfo.Size = (variant :: BlockcastVariant).Size
