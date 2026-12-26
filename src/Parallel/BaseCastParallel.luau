@@ -6,7 +6,7 @@
 
 local FastCast2 = script.Parent
 
-local ActiveCast = require(FastCast2:WaitForChild("ActiveCast"))
+local ActiveCast = require(FastCast2.Parent:WaitForChild("ActiveCast"))
 local TypeDef = require(FastCast2:WaitForChild("TypeDefinitions"))
 local ParallelSimulation = require(FastCast2:WaitForChild("ParallelSimulation"))
 local Motor6DCache = require(FastCast2.Parent:WaitForChild("Motor6DCache"))
@@ -238,9 +238,12 @@ function BaseCast:Raycast(casterId: number, Origin: Vector3, Direction: Vector3,
 		Actor = Actor,
 		SyncChange = SyncChanges,
 		CacheHolder = self.CacheHolder
-	}, NextProjectileID, Origin, Direction, Velocity, Behavior, eventModule, {
+	}, Origin, Direction, Velocity, Behavior, {
 		CastType = CAST_TYPE_RAYCAST
-	} :: any)
+	} :: any, {
+		ID = NextProjectileID,
+		FastCastEventsModule = eventModule
+	})
 	cast.CasterId = casterId
 	ParallelSimulation.Register(cast)
 	self.Actives[cast.ID] = cast
@@ -266,10 +269,13 @@ function BaseCast:Blockcast(casterId: number, Origin: Vector3, Size: Vector3, Di
 		Actor = Actor,
 		SyncChange = SyncChanges,
 		CacheHolder = self.CacheHolder
-	}, NextProjectileID, Origin, Direction, Velocity, Behavior, eventModule, {
+	}, Origin, Direction, Velocity, Behavior, {
 		CastType = CAST_TYPE_BLOCKCAST,
 		Size = Size
-	} :: any)
+	} :: any, {
+		ID = NextProjectileID,
+		FastCastEventsModule = eventModule
+	})
 	cast.CasterId = casterId
 	ParallelSimulation.Register(cast)
 	self.Actives[cast.ID] = cast
@@ -295,10 +301,13 @@ function BaseCast:Spherecast(casterId: number, Origin: Vector3, Radius: number, 
 		Actor = Actor,
 		SyncChange = SyncChanges,
 		CacheHolder = self.CacheHolder
-	}, NextProjectileID, Origin, Direction, Velocity, Behavior, eventModule, {
+	}, Origin, Direction, Velocity, Behavior, {
 		CastType = CAST_TYPE_SPHERECAST,
 		Radius = Radius
-	} :: any)
+	} :: any, {
+		ID = NextProjectileID,
+		FastCastEventsModule = eventModule
+	})
 	cast.CasterId = casterId
 	ParallelSimulation.Register(cast)
 	self.Actives[cast.ID] = cast
