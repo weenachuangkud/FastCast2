@@ -1,18 +1,16 @@
 --[[
 	- Author : Mawin CK
 	- Date : 2025
-	
-
-	ActiveCastSerial - Serial mode with single RunService, SoA pattern, queue technique
 ]]
 
 local FastCastModule = script.Parent
 local TypeDef = require(FastCastModule:WaitForChild("TypeDefinitions"))
-local FastCastEnums = require(FastCastModule:WaitForChild("FastCastEnums"))
 
 local DEFAULT_MAX_DISTANCE = 1000
 
-local EnumCastTypes = FastCastEnums.CastType
+local CAST_TYPE_RAYCAST = 1
+local CAST_TYPE_BLOCKCAST = 2
+local CAST_TYPE_SPHERECAST = 3
 
 type CastVariant = { CastType: number, Size: Vector3?, Radius: number? }
 
@@ -23,9 +21,9 @@ type CastVariants = RaycastVariant | BlockcastVariant | SpherecastVariant
 
 
 --[[local CastVariantTypes = {
-	[EnumCastTypes.Raycast] = "Raycast",
-	[EnumCastTypes.Blockcast] = "Blockcast",
-	[EnumCastTypes.Spherecast] = "Spherecast"
+	[CAST_TYPE_RAYCAST] = "Raycast",
+	[CAST_TYPE_BLOCKCAST] = "Blockcast",
+	[CAST_TYPE_SPHERECAST] = "Spherecast"
 }]]
 
 local ActiveCast = {}
@@ -42,20 +40,28 @@ end
 
 function ActiveCast.createCastData(
 	BaseCast: any,
-	activeCastID: number,
 	origin: Vector3,
 	direction: Vector3,
 	velocity: Vector3 | number,
 	behavior: TypeDef.FastCastBehavior,
-	eventModule: TypeDef.FastCastEventsModule?,
-	variant: CastVariants,
-	ObjectCacheRef: any,
-	_parallel: boolean?
+	variant: CastVariants
 ): any
+	local initialVelocity = if typeof(velocity) == "number" then direction * velocity else velocity
+
 	local cast = {
 		Caster = BaseCast,
+		Position = origin,
+		Velocity = initialVelocity,
+		Acceleration = behavior.Acceleration,
+		_LastPosition = origin,
+		_LastVelocity = initialVelocity,
+		_LastAcceleration = behavior.Acceleration,
+		PreviousPosition = origin,
 		StateInfo = {
+			IsPaused = false,
 			TotalRuntime = 0,
+			MaxPiercesPerStep = behavior.MaxPiercesPerStep or 1,
+			MaxLifetime = behavior.MaxLifetime,
 			DistanceCovered = 0,
 			HighFidelitySegmentSize = behavior.HighFidelitySegmentSize,
 			HighFidelityBehavior = behavior.HighFidelityBehavior,
@@ -65,17 +71,10 @@ function ActiveCast.createCastData(
 				StartTime = 0,
 				EndTime = -1,
 				Origin = origin,
-				InitialVelocity = if typeof(velocity) == "number" then direction * velocity else velocity,
+				InitialVelocity = initialVelocity,
 				Acceleration = behavior.Acceleration,
 			},
 
-			FastCastEventsConfig = {
-				UseLengthChanged = behavior.FastCastEventsConfig.UseLengthChanged,
-				UseHit = behavior.FastCastEventsConfig.UseHit,
-				UsePierced = behavior.FastCastEventsConfig.UsePierced,
-				UseCastTerminating = behavior.FastCastEventsConfig.UseCastTerminating,
-				UseCanPierce = behavior.FastCastEventsConfig.UseCanPierce
-			},
 
 			VisualizeCasts = behavior.VisualizeCasts,
 			VisualizeCastSettings = behavior.VisualizeCastSettings,
@@ -86,29 +85,19 @@ function ActiveCast.createCastData(
 			WorldRoot = workspace,
 			MaxDistance = behavior.MaxDistance or DEFAULT_MAX_DISTANCE,
 			CosmeticBulletObject = behavior.CosmeticBulletTemplate,
-			FastCastEventsModule = eventModule
 		},
 
 		_Destroying = false,
+		_TerminationQueued = false,
 		Type = variant.CastType,
 		CastVariant = variant,
 		CFrame = CFrame.new(origin),
-		ID = activeCastID
+		Offset = behavior.InitialOffset or CFrame.identity,
 	}
 
-	if _parallel then
-		cast.StateInfo.FastCastEventsModuleConfig = {
-			UseLengthChanged = behavior.FastCastEventsModuleConfig.UseLengthChanged,
-			UseHit = behavior.FastCastEventsModuleConfig.UseHit,
-			UsePierced = behavior.FastCastEventsModuleConfig.UsePierced,
-			UseCastTerminating = behavior.FastCastEventsModuleConfig.UseCastTerminating,
-			UseCanPierce = behavior.FastCastEventsModuleConfig.UseCanPierce,
-		}
-	end
-
-	if variant.CastType == EnumCastTypes.Blockcast then
+	if variant.CastType == CAST_TYPE_BLOCKCAST then
 		cast.RayInfo.Size = (variant :: BlockcastVariant).Size
-	elseif variant.CastType == EnumCastTypes.Spherecast then
+	elseif variant.CastType == CAST_TYPE_SPHERECAST then
 		cast.RayInfo.Radius = (variant :: SpherecastVariant).Radius
 	end
 
@@ -117,28 +106,43 @@ function ActiveCast.createCastData(
 	end
 
 	local targetContainer: Instance?
-	if ObjectCacheRef then
-		cast.RayInfo.CosmeticBulletObject = ObjectCacheRef:GetPart(if direction ~= Vector3.new() then CFrame.new(origin, origin + direction) else CFrame.new(origin))
-		targetContainer = cast.Caster.CacheHolder
-	else
-		if cast.RayInfo.CosmeticBulletObject ~= nil then
-			local basePart = cast.RayInfo.CosmeticBulletObject
+	
+	if cast.RayInfo.CosmeticBulletObject ~= nil then
+		local basePart = cast.RayInfo.CosmeticBulletObject
+		if behavior.CloneTemplate == true then
 			basePart = basePart:Clone()
-			basePart.CFrame = if direction ~= Vector3.new() then CFrame.new(origin, origin + direction) else CFrame.new(origin)
-			basePart.Parent = behavior.CosmeticBulletContainer
-
-			cast.RayInfo.CosmeticBulletObject = basePart
 		end
+		local initialCFrame = if direction ~= Vector3.new() then CFrame.new(origin, origin + direction) else CFrame.new(origin)
+		basePart.CFrame = initialCFrame * cast.Offset
+		cast.CFrame = initialCFrame * cast.Offset
+		basePart.Parent = behavior.CosmeticBulletContainer
 
-		if behavior.CosmeticBulletContainer then
-			targetContainer = behavior.CosmeticBulletContainer
-		end
+		cast.RayInfo.CosmeticBulletObject = basePart
 	end
 
-	if behavior.AutoIgnoreContainer == true and targetContainer ~= nil then
+	if behavior.CosmeticBulletContainer then
+		targetContainer = behavior.CosmeticBulletContainer
+	end
+
+	if behavior.AutoIgnoreContainer == true then
 		local ignoreList = cast.RayInfo.Parameters.FilterDescendantsInstances
-		if not table.find(ignoreList, targetContainer) then
+		local changed = false
+
+		-- Exclude the container so every descendant cosmetic is ignored, and
+		-- explicitly exclude this cosmetic as well. The direct entry protects
+		-- the cast if the cosmetic is reparented out of the configured container.
+		if targetContainer ~= nil and not table.find(ignoreList, targetContainer) then
 			table.insert(ignoreList, targetContainer)
+			changed = true
+		end
+
+		local cosmetic = cast.RayInfo.CosmeticBulletObject
+		if cosmetic ~= nil and not table.find(ignoreList, cosmetic) then
+			table.insert(ignoreList, cosmetic)
+			changed = true
+		end
+
+		if changed then
 			cast.RayInfo.Parameters.FilterDescendantsInstances = ignoreList
 		end
 	end
