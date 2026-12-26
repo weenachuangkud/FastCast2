@@ -144,9 +144,15 @@ FastCast2.InitParallel(4)
 FastCast2.DeInit()
 ```
 
-The first argument is the worker count. Parallel mode supports Raycast, Blockcast, Spherecast, worker-side FastCastEventsModule callbacks, BulkMoveTo, and Motor6D movement. Use `FastCast2.new()` after `InitParallel()` to create a parallel caster. The same module-level `newBehavior()` call returns the configuration for the active backend.
+The first argument to `InitParallel()` is the number of workers. Parallel mode supports Raycast, Blockcast, and Spherecast. It also supports `FastCastEventsModule` callbacks on workers, `BulkMoveTo`, and Motor6D movement.
 
-Only one backend can be active at a time. Destroy existing casters and call `DeInit()` before switching between `Init()` and `InitParallel()`. Direct changes to a parallel cast's `Position`, `Velocity`, and `Acceleration` are synchronized to its owning worker automatically. Parallel event callbacks receive cast snapshots; read values refresh when the next event is delivered.
+Call `FastCast2.new()` after `FastCast2.InitParallel()` to create a parallel caster. Call `FastCast2.newBehavior()` to create its behavior. FastCast2 selects the correct behavior for the active mode.
+
+Only one mode can run at a time. Destroy all casters and call `FastCast2.DeInit()` before switching between `FastCast2.Init()` and `FastCast2.InitParallel()`.
+
+You can change a parallel cast's `Position`, `Velocity`, and `Acceleration` directly. FastCast2 sends these changes to the worker automatically.
+
+Parallel event callbacks receive a copy of the cast data. The copy updates when the next event fires.
 
 ## Quick start
  
