@@ -15,6 +15,9 @@ local CAST_TYPE_RAYCAST = 1
 local CAST_TYPE_BLOCKCAST = 2
 local CAST_TYPE_SPHERECAST = 3
 
+local CASTER_EVENT_CAST_TERMINATING = 4
+local CASTER_EVENT_CAST_FIRE = 6
+
 local BaseCast = {}
 BaseCast.__index = BaseCast
 BaseCast.__type = "BaseCast"
@@ -34,7 +37,9 @@ local function SendCastFire(
 	velocity: Vector3 | number,
 	behavior: TypeDef.FastCastBehavior
 )
-	(cast.Caster :: any).Output:Fire("CastFire", cast, origin, direction, velocity, behavior)
+	if ParallelSimulation.HasCasterEvent(cast.CasterId, CASTER_EVENT_CAST_FIRE) then
+		(cast.Caster :: any).Output:Fire("CastFire", cast, origin, direction, velocity, behavior)
+	end
 end
 
 local function TerminateCast(cast: any, castTerminatingFunction: TypeDef.OnCastTerminatingFunction?)
@@ -42,7 +47,10 @@ local function TerminateCast(cast: any, castTerminatingFunction: TypeDef.OnCastT
 	cast._Destroying = true
 
 	local FastCastEventsConfig = cast.StateInfo.FastCastEventsConfig
-	if FastCastEventsConfig and FastCastEventsConfig.UseCastTerminating then
+	if FastCastEventsConfig
+		and FastCastEventsConfig.UseCastTerminating
+		and ParallelSimulation.HasCasterEvent(cast.CasterId, CASTER_EVENT_CAST_TERMINATING)
+	then
 		cast.Caster.Output:Fire("CastTerminating", cast)
 	end
 
@@ -149,6 +157,10 @@ function BaseCast.Init(BindableOutput: BindableEvent, Data: any)
 			self.Actives[activeCastID] = nil
 			ParallelSimulation.Unregister(activeCastID)
 		end
+	end)
+
+	Actor:BindToMessage("SetCasterEvents", function(casterId: number, eventFlags: { [number]: boolean })
+		ParallelSimulation.SetCasterEvents(casterId, eventFlags)
 	end)
 
 	SyncChanges = Instance.new("BindableEvent")
@@ -352,6 +364,7 @@ function BaseCast:DestroyCaster(casterId: number)
 		end
 	end
 
+	ParallelSimulation.UnregisterCaster(casterId)
 	Output:Fire("CasterDestroyed", casterId)
 end
 
