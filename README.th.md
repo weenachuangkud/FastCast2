@@ -42,8 +42,7 @@ FastCast2 รวมระบบจำลองทั้งแบบ Serial แ�
 
 - ปรับแต่งได้หลากหลาย
 - ไลบรารี projectile ที่ยืดหยุ่น
-- จำลอง projectile แบบ Serial บน main thread
-- จำลอง projectile แบบ Parallel ผ่าน Actor workers
+- รองรับ Parallel luau
 - ใช้งานง่าย ผสานเข้ากับโปรเจกต์ได้สะดวก
 - รองรับ Raycast, Blockcast และ Spherecast
 - รองรับ BulkMoveTo/Motor6D
