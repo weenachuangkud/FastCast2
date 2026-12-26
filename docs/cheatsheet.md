@@ -65,7 +65,7 @@ caster:BlockcastFire(origin, Vector3.new(2, 2, 2), direction, 500, behavior)
 caster:SpherecastFire(origin, 2, direction, 500, behavior)
 ```
 
-Call `FastCast2.Init()` for the Serial backend or `FastCast2.InitParallel(workerCount)` for the Parallel backend before creating casters.
+Call `FastCast2.Init()` for the Serial backend or `FastCast2.InitParallel(workerCount)` for the Parallel backend before creating casters or else it wont works.
 
 ## FastCastBehavior
 
