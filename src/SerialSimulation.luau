@@ -134,6 +134,69 @@ local function GetVelocityAtTime(
 	return initialVelocity + acceleration * t
 end
 
+local function ApplyCastChanges(cast: any)
+	local state = cast.StateInfo
+	local trajectory = state.Trajectory
+	local elapsed = state.TotalRuntime - trajectory.StartTime
+	local currentPosition = GetPositionAtTime(
+		elapsed,
+		trajectory.Origin,
+		trajectory.InitialVelocity,
+		trajectory.Acceleration
+	)
+	local currentVelocity = GetVelocityAtTime(
+		elapsed,
+		trajectory.InitialVelocity,
+		trajectory.Acceleration
+	)
+
+	local positionChanged = cast.Position ~= cast._LastPosition
+	local velocityChanged = cast.Velocity ~= cast._LastVelocity
+	local accelerationChanged = cast.Acceleration ~= cast._LastAcceleration
+
+	if not positionChanged and not velocityChanged and not accelerationChanged then
+		return
+	end
+
+	trajectory.Origin = if positionChanged and cast.Position ~= nil then cast.Position else currentPosition
+	trajectory.InitialVelocity = if velocityChanged and cast.Velocity ~= nil then cast.Velocity else currentVelocity
+	trajectory.Acceleration = if accelerationChanged and cast.Acceleration ~= nil then cast.Acceleration else trajectory.Acceleration
+	trajectory.StartTime = state.TotalRuntime
+
+	state.CancelHighResCast = true
+	SerialSimulation.CancelHighResResimulation(cast)
+
+	cast.Position = trajectory.Origin
+	cast.Velocity = trajectory.InitialVelocity
+	cast.Acceleration = trajectory.Acceleration
+	cast._LastPosition = cast.Position
+	cast._LastVelocity = cast.Velocity
+	cast._LastAcceleration = cast.Acceleration
+end
+
+local function UpdateCastProperties(cast: any)
+	local state = cast.StateInfo
+	local trajectory = state.Trajectory
+	local elapsed = state.TotalRuntime - trajectory.StartTime
+
+	cast.Position = GetPositionAtTime(
+		elapsed,
+		trajectory.Origin,
+		trajectory.InitialVelocity,
+		trajectory.Acceleration
+	)
+	cast.Velocity = GetVelocityAtTime(
+		elapsed,
+		trajectory.InitialVelocity,
+		trajectory.Acceleration
+	)
+	cast.Acceleration = trajectory.Acceleration
+
+	cast._LastPosition = cast.Position
+	cast._LastVelocity = cast.Velocity
+	cast._LastAcceleration = cast.Acceleration
+end
+
 -- ============================================================================
 -- Cast handlers
 -- ============================================================================
@@ -1142,6 +1205,8 @@ local function RegisterCast(cast: any)
 		trajectory.Acceleration
 	))
 
+	UpdateCastProperties(cast)
+
 	local cosmetic = cast.RayInfo.CosmeticBulletObject
 	local isInstanced = cosmetic ~= nil
 	local activeArray = if isInstanced then activeInstancedCasts else activeInstancelessCasts
@@ -1244,6 +1309,8 @@ local function UpdateCastArray(activeArray: { any }, delta: number)
 			continue
 		end
 
+		ApplyCastChanges(cast)
+
 		if state.IsPaused then
 			index += 1
 			continue
@@ -1268,6 +1335,7 @@ local function UpdateCastArray(activeArray: { any }, delta: number)
 		end
 
 		if cast.StateInfo and not cast._Destroying then
+			UpdateCastProperties(cast)
 			cast.CFrame = GetCosmeticCFrame(cast)
 		end
 
