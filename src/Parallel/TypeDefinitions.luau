@@ -1,0 +1,451 @@
+--!strict
+
+--[[
+	- Author : Mawin CK
+	- Date : 2025
+	
+]]
+
+--[=[
+	@class TypeDefinitions
+	@tag Types
+
+	Type definitions for strict-typing.
+]=]
+
+local Dispatcher = require(script.Parent:WaitForChild("FastCastVMs"))
+local Signal = require(script.Parent:WaitForChild("Signal"))
+
+--[=[
+	@type vaildcast ActiveCastData | ActiveBlockcastData | ActiveSpherecastData
+	@within TypeDefinitions
+
+	A type that can be either an ActiveCast or an ActiveBlockcast.
+]=]
+type vaildcast = ActiveCastData | ActiveBlockcastData | ActiveSpherecastData
+
+--[=[
+	@type FastCastEventsModule ModuleScript
+	@within TypeDefinitions
+
+	A moduleScript that will be required by ActiveCast
+]=]
+export type FastCastEventsModule = ModuleScript
+
+-- Runs synchronously on the worker before each simulation update for a cast.
+export type OnStepFunction = (cast: vaildcast, deltaTime: number) -> ()
+
+--[=[
+	@type FastCastEvents { CanPierce: CanPierceFunction, Hit: OnHitFunction, Pierced: OnPiercedFunction, LengthChanged: OnLengthChangedFunction, CastTerminating: OnCastTerminatingFunction, CastFire: OnCastFireFunction }
+	@within TypeDefinitions
+
+	A table of callback functions (events/hooks) used by ActiveCast.
+	These functions are invoked by ActiveCast during a lifecycle (e.g., length updates, pierce checks).
+]=]
+export type FastCastEvents = {
+	CanPierce: CanPierceFunction,
+	Hit: OnHitFunction,
+	Pierced: OnPiercedFunction,
+	LengthChanged: OnLengthChangedFunction,
+	CastTerminating: OnCastTerminatingFunction,
+	CastFire: OnCastFireFunction,
+	OnStep: OnStepFunction?
+}
+
+--[=[
+	@type FastCastSignalEvents { CanPierce: CanPierceFunction, Hit: Signal.Signal<OnHitFunction>, Pierced: Signal.Signal<OnPiercedFunction>, LengthChanged: Signal.Signal<OnLengthChangedFunction>, CastTerminating: Signal.Signal<OnCastTerminatingFunction>, CastFire: Signal.Signal<OnCastFireFunction> }
+	@within TypeDefinitions
+
+	The direct callback table used by the parallel simulation workers. Each event
+	is a Signal so any number of listeners can connect to it.
+]=]
+export type FastCastSignalEvents = {
+	CanPierce: CanPierceFunction,
+	Hit: Signal.Signal<OnHitFunction>,
+	Pierced: Signal.Signal<OnPiercedFunction>,
+	LengthChanged: Signal.Signal<OnLengthChangedFunction>,
+	CastTerminating: Signal.Signal<OnCastTerminatingFunction>,
+	CastFire: Signal.Signal<OnCastFireFunction>
+}
+
+--[=[
+	@type CanPierceFunction (cast: vaildcast, result: RaycastResult, segmentVelocity: Vector3, cosmeticBulletObject: Instance?) -> boolean
+	@within TypeDefinitions
+
+	Callback used to decide whether a cast should pierce and continue after a hit.
+]=]
+export type CanPierceFunction = (
+	cast: vaildcast,
+	result: RaycastResult,
+	segmentVelocity: Vector3,
+	cosmeticBulletObject: Instance?
+) -> boolean
+
+--[=[
+	@type OnHitFunction (cast: vaildcast, result: RaycastResult, segmentVelocity: Vector3, cosmeticBulletObject: Instance?) -> ()
+	@within TypeDefinitions
+
+	Callback fired when the cast hits something (non-piercing).
+]=]
+export type OnHitFunction = (
+	cast: vaildcast,
+	result: RaycastResult,
+	segmentVelocity: Vector3,
+	cosmeticBulletObject: Instance?
+) -> ()
+
+--[=[
+	@type OnPierceFunction (cast: vaildcast, result: RaycastResult, segmentVelocity: Vector3, cosmeticBulletObject: Instance?) -> ()
+	@within TypeDefinitions
+
+	Callback fired when the cast pierces something.
+]=]
+export type OnPiercedFunction = (
+	cast: vaildcast,
+	result: RaycastResult,
+	segmentVelocity: Vector3,
+	cosmeticBulletObject: Instance?
+) -> ()
+
+--[=[
+	@type OnLengthChangedFunction (cast: vaildcast, lastPoint: Vector3, rayDir: Vector3, rayDisplacement: number, segmentVelocity: Vector3, cosmeticBulletObject: Instance?) -> ()
+	@within TypeDefinitions
+
+	Callback fired when the cast's length changes as it updates.
+]=]
+export type OnLengthChangedFunction = (
+	cast: vaildcast,
+	lastPoint: Vector3,
+	rayDir: Vector3,
+	rayDisplacement: number,
+	segmentVelocity: Vector3,
+	cosmeticBulletObject: Instance?
+) -> ()
+
+--[=[
+	@type OnCastTerminatingFunction (cast: vaildcast) -> ()
+	@within TypeDefinitions
+
+	Callback fired right as an ActiveCast is terminating.
+]=]
+export type OnCastTerminatingFunction = (cast:  vaildcast) -> ()
+
+--[=[
+	@type OnCastFireFunction (cast: vaildcast, lastPoint: Vector3, rayDir: Vector3, segmentVelocity: Vector3, behavior: FastCastBehavior) -> ()
+	@within TypeDefinitions
+
+	Callback fired when a cast is initially fired.
+]=]
+export type OnCastFireFunction = (
+	cast: vaildcast,
+	lastPoint: Vector3,
+	rayDir: Vector3,
+	segmentVelocity: Vector3,
+	behavior: FastCastBehavior
+) -> ()
+
+-- Debug
+
+--[=[
+	@type VisualizeCastSettings { Debug_SegmentColor: Color3, Debug_SegmentTransparency: number, Debug_SegmentSize: number, Debug_HitColor: Color3, Debug_HitTransparency: number, Debug_HitSize: number, Debug_RayPierceColor: Color3, Debug_RayPierceTransparency: number, Debug_RayPierceSize: number, Debug_RayLifetime: number, Debug_HitLifetime: number }
+	@within TypeDefinitions
+
+	Debug visualization settings for casts.
+]=]
+export type VisualizeCastSettings = {
+	Debug_SegmentColor: Color3,
+	Debug_SegmentTransparency: number,
+	Debug_SegmentSize: number,
+
+	Debug_HitColor: Color3,
+	Debug_HitTransparency: number,
+	Debug_HitSize: number,
+
+	Debug_RayPierceColor: Color3,
+	Debug_RayPierceTransparency: number,
+	Debug_RayPierceSize: number,
+
+	Debug_RayLifetime: number,
+	Debug_HitLifetime: number,
+}
+
+--[=[
+	@type CasterParallel
+
+	Represents the parallel caster exposed by FastCast.new(). Cast manipulation
+	and synchronization utilities belong to the shared FastCast module.
+]=]
+export type CasterParallel = {
+	WorldRoot: WorldRoot,
+	LengthChanged: Signal.Signal<OnLengthChangedFunction> | OnLengthChangedFunction,
+	Hit: Signal.Signal<OnHitFunction> | OnHitFunction,
+	Pierced: Signal.Signal<OnPiercedFunction> | OnPiercedFunction,
+	CastTerminating: Signal.Signal<OnCastTerminatingFunction> | OnCastTerminatingFunction,
+	CastFire: Signal.Signal<OnCastFireFunction> | OnCastFireFunction,
+	OnStep: Signal.Signal<OnStepFunction> | OnStepFunction,
+	CanPierce: CanPierceFunction?,
+	CasterId: number,
+	FastCastEventsModule: FastCastEventsModule?,
+
+	RaycastFire: (
+		self: CasterParallel,
+		Origin: Vector3,
+		Direction: Vector3,
+		Velocity: Vector3 | number,
+		Behavior: FastCastBehavior?
+	) -> (),
+	BlockcastFire: (
+		self: CasterParallel,
+		Origin: Vector3,
+		Size: Vector3,
+		Direction: Vector3,
+		Velocity: Vector3 | number,
+		Behavior: FastCastBehavior?
+	) -> (),
+	SpherecastFire: (
+		self: CasterParallel,
+		Origin: Vector3,
+		Radius: number,
+		Direction: Vector3,
+		Velocity: Vector3 | number,
+		Behavior: FastCastBehavior?
+	) -> (),
+
+	SetFastCastEventsModule: (self: CasterParallel, moduleScript: ModuleScript?) -> (),
+
+	Destroy: (self: CasterParallel) -> ()
+}
+
+--[=[
+	@type FastCastEventsModuleConfig { UseLengthChanged: boolean, UseHit: boolean, UsePierced: boolean, UseCastTerminating: boolean, UseCanPierce: boolean, UseCastFire: boolean }
+	@within TypeDefinitions
+
+	Represents a FastCastBehavior configuration.
+]=]
+export type FastCastEventsModuleConfig = {
+	UseLengthChanged: boolean,
+	UseHit: boolean,
+	UsePierced: boolean,
+	UseCastTerminating: boolean,
+	UseCanPierce: boolean,
+	UseCastFire: boolean,
+	UseOnStep: boolean
+}
+
+--[=[
+	@type FastCastEventsConfig { UseLengthChanged: boolean, UseHit: boolean, UsePierced: boolean, UseCastTerminating: boolean, UseCastFire: boolean }
+	@within TypeDefinitions
+
+	Represents a FastCastBehavior configuration.
+]=]
+export type FastCastEventsConfig = {
+	UseLengthChanged: boolean,
+	UseHit: boolean,
+	UsePierced: boolean,
+	UseCastTerminating: boolean,
+	UseCastFire: boolean,
+	UseCanPierce: boolean,
+	UseOnStep: boolean
+}
+
+--[=[
+	@type FastCastBehavior { RaycastParams: RaycastParams?,	MaxDistance: number,	Acceleration: Vector3,	HighFidelityBehavior: number,	HighFidelitySegmentSize: number,	CosmeticBulletTemplate: Instance?,	CosmeticBulletContainer: Instance?,	AutoIgnoreContainer: boolean,	MovementMethod: "BulkMoveTo" | "Transform",	FastCastEventsModuleConfig: FastCastEventsModuleConfig,	VisualizeCasts: boolean, 	VisualizeCastSettings: VisualizeCastSettings,   CloneTemplate: boolean,    FastCastEventsConfig: FastCastEventsConfig,	UserData: any }
+	@within TypeDefinitions
+
+	Represents a FastCastBehavior configuration.
+]=]
+export type FastCastBehavior = {
+	RaycastParams: RaycastParams?,
+	MaxDistance: number,
+	MaxLifetime: number?,
+	Acceleration: Vector3,
+	InitialOffset: CFrame,
+	MaxPiercesPerStep: number,
+	HighFidelityBehavior: number,
+	HighFidelitySegmentSize: number,
+	CosmeticBulletTemplate: Instance?,
+	CosmeticBulletContainer: Instance?,
+	AutoIgnoreContainer: boolean,
+
+	FastCastEventsModuleConfig: FastCastEventsModuleConfig,
+	VisualizeCasts: boolean, 
+	VisualizeCastSettings: VisualizeCastSettings,
+
+	CloneTemplate: boolean,
+
+	FastCastEventsConfig: FastCastEventsConfig,
+	UserData: any
+}
+
+--[=[
+	@type CastTrajectory { StartTime: number, EndTime: number, Origin: Vector3, InitialVelocity: Vector3, Acceleration: Vector3 }
+	@within TypeDefinitions
+
+	Represents a cast trajectory segment.
+]=]
+export type CastTrajectory = {
+	StartTime: number,
+	EndTime: number,
+	Origin: Vector3,
+	InitialVelocity: Vector3,
+	Acceleration: Vector3,
+}
+
+--[=[
+	@type CastStateInfo { HighFidelityBehavior: number,	HighFidelitySegmentSize: number,	TotalRuntime: number,	DistanceCovered: number,	IsActivelySimulatingPierce: boolean,	IsActivelyResimulating: boolean,	CancelHighResCast: boolean,	Trajectory: CastTrajectory,	VisualizeCasts: boolean, 	VisualizeCastSettings: VisualizeCastSettings,	FastCastEventsConfig: FastCastEventsConfig,	FastCastEventsModuleConfig: FastCastEventsModuleConfig }
+	@within TypeDefinitions
+
+	Represents cast state tracking data.
+]=]
+export type CastStateInfo = {
+	HighFidelityBehavior: number,
+	HighFidelitySegmentSize: number,
+	TotalRuntime: number,
+	MaxLifetime: number?,
+	IsPaused: boolean,
+	DistanceCovered: number,
+	IsActivelySimulatingPierce: boolean,
+	IsActivelyResimulating: boolean,
+	CancelHighResCast: boolean,
+	Trajectory: CastTrajectory,
+	VisualizeCasts: boolean,  -- I don't use this anymore
+	VisualizeCastSettings: VisualizeCastSettings,
+
+	FastCastEventsConfig: FastCastEventsConfig,
+
+	FastCastEventsModuleConfig: FastCastEventsModuleConfig
+}
+
+--[=[
+	@type CastRayInfo { Parameters: RaycastParams, WorldRoot: WorldRoot, MaxDistance: number, CosmeticBulletObject: Instance?, FastCastEventsModule: FastCastEventsModule }
+	@within TypeDefinitions
+
+	Ray info for ray-cast variants.
+]=]
+export type CastRayInfo = {
+	Parameters: RaycastParams,
+	WorldRoot: WorldRoot,
+	MaxDistance: number,
+	CosmeticBulletObject: Instance?,
+	FastCastEventsModule: FastCastEventsModule
+}
+
+--[=[
+	@type BlockCastRayInfo { Parameters: RaycastParams, WorldRoot: WorldRoot, MaxDistance: number, CosmeticBulletObject: Instance?, CanPierceModule: ModuleScript?, Size: Vector3 }
+	@within TypeDefinitions
+
+	Ray info for block-cast variants.
+]=]
+export type BlockCastRayInfo = {
+	Parameters: RaycastParams,
+	WorldRoot: WorldRoot,
+	MaxDistance: number,
+	CosmeticBulletObject: Instance?,
+
+	Size: Vector3,
+}
+
+--[=[
+	@type SpherecastRayInfo { Parameters: RaycastParams, WorldRoot: WorldRoot, MaxDistance: number, CosmeticBulletObject: Instance?, CanPierceModule: ModuleScript?, Radius: number }
+	@within TypeDefinitions
+
+	Ray info for sphere-cast variants.
+]=]
+export type SphereCastRayInfo = {
+	Parameters: RaycastParams,
+	WorldRoot: WorldRoot,
+	MaxDistance: number,
+	CosmeticBulletObject: Instance?,
+
+	Radius: number,
+}
+
+--[=[
+	@type BaseCastData { Output: BindableEvent, Actor: Actor, CacheHolder: any?, SyncChange: BindableEvent }
+	@within TypeDefinitions
+
+	Data stored on the caster that ActiveCasts reference.
+]=]
+export type BaseCastData = {
+	Output: BindableEvent,
+	Actor: Actor,
+	CacheHolder: any?,
+	SyncChange : BindableEvent
+}
+
+--[=[
+	@type ActiveCastData {Caster: BaseCastData,StateInfo: CastStateInfo,RayInfo: CastRayInfo,UserData: { [any]: any }, Type : "Raycast",CFrame: CFrame,ID: number}
+	@within TypeDefinitions	
+	
+	Represents an active cast data.
+]=]
+export type ActiveCastData = {
+	Caster: BaseCastData,
+	CasterId: number,
+	StateInfo: CastStateInfo,
+	RayInfo: CastRayInfo,
+	UserData: { [any]: any },
+
+	_Destroying: boolean,
+	Type : "Raycast",
+	CFrame: CFrame,
+	Offset: CFrame,
+	ID: number,
+	Mode: "Parallel",
+	Position: Vector3,
+	Velocity: Vector3,
+	Acceleration: Vector3,
+	PreviousPosition: Vector3,
+}
+
+--[=[
+	@type ActiveCastData { Caster: BaseCastData, StateInfo: CastStateInfo, RayInfo: CastRayInfo, UserData: { [any]: any }, Type : "Blockcast", CFrame: CFrame, ID: number }
+	@within TypeDefinitions	
+	
+	Represents an active block cast data.
+]=]
+export type ActiveBlockcastData = {
+	Caster: BaseCastData,
+	CasterId: number,
+	StateInfo: CastStateInfo,
+	RayInfo: BlockCastRayInfo,
+	UserData: { [any]: any },
+
+	_Destroying: boolean,
+	Type : "Blockcast",
+	CFrame: CFrame,
+	Offset: CFrame,
+	ID: number,
+	Mode: "Parallel",
+	Position: Vector3,
+	Velocity: Vector3,
+	Acceleration: Vector3,
+	PreviousPosition: Vector3,
+}
+
+--[=[
+	@type ActiveCastData { Caster: BaseCastData, StateInfo: CastStateInfo, RayInfo: CastRayInfo, UserData: { [any]: any }, Type : "Spherecast", CFrame: CFrame, ID: number }
+	@within TypeDefinitions	
+	
+	Represents an active sphere cast data.
+]=]
+export type ActiveSpherecastData = {
+	Caster: BaseCastData,
+	CasterId: number,
+	StateInfo: CastStateInfo,
+	RayInfo: SphereCastRayInfo,
+	UserData: { [any]: any },
+
+	_Destroying: boolean,
+	Type : "Spherecast",
+	CFrame: CFrame,
+	Offset: CFrame,
+	ID: number,
+	Mode: "Parallel",
+	Position: Vector3,
+	Velocity: Vector3,
+	Acceleration: Vector3,
+	PreviousPosition: Vector3,
+}
+
+return {}

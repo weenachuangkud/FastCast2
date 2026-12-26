@@ -192,6 +192,71 @@ export type CasterSerial = {
 
 
 --[=[
+	@type CasterParallel
+	@within TypeDefinitions
+
+	Represents a caster that dispatches projectile simulation to Actor workers.
+]=]
+export type CasterParallel = {
+	CasterId: number,
+	WorldRoot: WorldRoot,
+	FastCastEventsModule: ModuleScript?,
+	LengthChanged: Signal.Signal<OnLengthChangedFunction> | OnLengthChangedFunction,
+	Hit: Signal.Signal<OnHitFunction> | OnHitFunction,
+	CanPierce: CanPierceFunction?,
+	Pierced: Signal.Signal<OnPiercedFunction> | OnPiercedFunction,
+	CastTerminating: Signal.Signal<OnCastTerminatingFunction> | OnCastTerminatingFunction,
+	CastFire: Signal.Signal<OnCastFireFunction> | OnCastFireFunction,
+	OnStep: Signal.Signal<OnStepFunction> | OnStepFunction,
+
+	RaycastFire: (
+		self: CasterParallel,
+		Origin: Vector3,
+		Direction: Vector3,
+		Velocity: Vector3 | number,
+		Behavior: FastCastBehavior?
+	) -> (),
+	BlockcastFire: (
+		self: CasterParallel,
+		Origin: Vector3,
+		Size: Vector3,
+		Direction: Vector3,
+		Velocity: Vector3 | number,
+		Behavior: FastCastBehavior?
+	) -> (),
+	SpherecastFire: (
+		self: CasterParallel,
+		Origin: Vector3,
+		Radius: number,
+		Direction: Vector3,
+		Velocity: Vector3 | number,
+		Behavior: FastCastBehavior?
+	) -> (),
+	SetFastCastEventsModule: (self: CasterParallel, moduleScript: ModuleScript?) -> (),
+	Destroy: (self: CasterParallel) -> (),
+}
+
+export type FastCastEventsConfig = {
+	UseLengthChanged: boolean,
+	UseHit: boolean,
+	UsePierced: boolean,
+	UseCastTerminating: boolean,
+	UseCanPierce: boolean,
+	UseCastFire: boolean,
+	UseOnStep: boolean?,
+}
+
+export type FastCastEventsModuleConfig = {
+	UseLengthChanged: boolean,
+	UseHit: boolean,
+	UsePierced: boolean,
+	UseCastTerminating: boolean,
+	UseCanPierce: boolean,
+	UseCastFire: boolean,
+	UseOnStep: boolean,
+}
+
+--[=[
 	@type FastCastBehavior { RaycastParams: RaycastParams?, MaxDistance: number, MaxLifetime: number?, MaxPiercesPerStep: number, Acceleration: Vector3, InitialOffset: CFrame, HighFidelityBehavior: number, HighFidelitySegmentSize: number, CosmeticBulletTemplate: Instance?, CosmeticBulletContainer: Instance?, AutoIgnoreContainer: boolean, VisualizeCasts: boolean, VisualizeCastSettings: VisualizeCastSettings, CloneTemplate: boolean, UserData: any }
 	@within TypeDefinitions
 
@@ -209,8 +274,10 @@ export type FastCastBehavior = {
 	CosmeticBulletTemplate: Instance?,
 	CosmeticBulletContainer: Instance?,
 	AutoIgnoreContainer: boolean,
+	FastCastEventsConfig: FastCastEventsConfig?,
+	FastCastEventsModuleConfig: FastCastEventsModuleConfig?,
 
-		VisualizeCasts: boolean, 
+	VisualizeCasts: boolean, 
 	VisualizeCastSettings: VisualizeCastSettings,
 
 	CloneTemplate: boolean,

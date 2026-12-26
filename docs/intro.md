@@ -37,7 +37,7 @@ Unofficial continuation of FastCast for Roblox
 **FastCast2** It's a **Roblox projectile library**, designed to simulate **thousands** of projectiles without relying on physics replication. <br />
 Because FastCast is no longer actively maintained by [EtiTheSpirit](https://github.com/EtiTheSpirit), this repository continues the project with updates and adaptations.
 
-This repository provides the serial implementation. Parallel simulation is maintained separately in [FastCast2Parallel](https://github.com/weenachuangkud/FastCast2Parallel).
+FastCast2 includes both Serial and Parallel simulation backends. Choose one backend when initializing the shared runtime.
 
 ---
 
@@ -46,6 +46,7 @@ This repository provides the serial implementation. Parallel simulation is maint
 - Highly customizable
 - Versatile projectile library
 - Serial simulation on the main thread
+- Parallel simulation across Actor workers
 - Easy to use and integrate
 - Raycast and Blockcast, Spherecast support
 - BulkMoveTo/Motor6D support
@@ -132,7 +133,7 @@ FastCast2.Init("BulkMoveTo") -- movementMode
  
 -- Events (can be set before Init)
 Caster.Hit = function(cast, result, velocity, bullet)
-	print(("Hit [cast %d]: %s"):format(cast.ID, result.Instance.Name))
+	print("Hit:", result.Instance.Name)
 end
 
 -- Clean up cosmetics whether the cast hits or reaches MaxDistance.
@@ -151,7 +152,7 @@ local function fire()
 end
 
 Caster.CastFire = function(cast)
-	print("Cast created:", cast.ID)
+	print("Cast created:", cast)
 end
 
 -- Input
@@ -167,6 +168,31 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	end
 end)
 ```
+
+### Parallel mode
+
+Use `InitParallel` to simulate casts on Actor workers. The worker scripts are cloned into the appropriate script container automatically.
+
+```lua
+FastCast2.InitParallel(4, "BulkMoveTo")
+
+local behavior = FastCast2.newBehavior()
+local caster = FastCast2.new()
+
+caster.Hit = function(cast, result)
+	print("Hit:", result.Instance)
+end
+
+caster:RaycastFire(origin, direction, speed, behavior)
+
+FastCast2.Stop() -- Pause simulation, retaining the worker pool
+FastCast2.InitParallel(4) -- Resume
+FastCast2.DeInit() -- Release the worker pool
+```
+
+Only one backend can be active at a time. Call `DeInit()` before switching between `Init()` and `InitParallel()`. Direct edits to parallel casts' `Position`, `Velocity`, and `Acceleration` are synchronized automatically.
+
+---
 
 ### Blockcast & Spherecast
  
@@ -199,8 +225,8 @@ All active casts automatically get a Motor6D connection on registration and disc
 You can switch modes at runtime:
 
 ```lua
-Caster:SetMovementModeEnabled(true, "Motor6D")   -- enable Motor6D
-Caster:SetMovementModeEnabled(true, "BulkMoveTo") -- switch back
+FastCast2.SetMovementModeEnabled(true, "Motor6D")   -- enable Motor6D
+FastCast2.SetMovementModeEnabled(true, "BulkMoveTo") -- switch back
 ```
 
 ### Simulation configuration
@@ -217,27 +243,21 @@ Config.CosmeticUpdateInterval = 3
 
 ### Cast manipulation
 
-Modify active casts at runtime using the static `FastCast` methods:
+Read and change the trajectory through plain cast properties:
 
 ```lua
--- Read state
-local pos = FastCast2.GetPositionCast(cast)
-local vel = FastCast2.GetVelocityCast(cast)
-local accel = FastCast2.GetAccelerationCast(cast)
+local position = cast.Position
+local velocity = cast.Velocity
+local acceleration = cast.Acceleration
 
--- Modify state (automatically rebases trajectory)
-FastCast2.SetPositionCast(cast, Vector3.new(0, 50, 0))
-FastCast2.SetVelocityCast(cast, Vector3.new(0, 100, 0))
-FastCast2.SetAccelerationCast(cast, Vector3.new(0, -workspace.Gravity, 0))
+cast.Position = Vector3.new(0, 50, 0)
+cast.Velocity = Vector3.new(0, 100, 0)
+cast.Acceleration = Vector3.new(0, -workspace.Gravity, 0)
 
--- Relative changes
-FastCast2.AddPositionCast(cast, Vector3.new(0, 10, 0))
-FastCast2.AddVelocityCast(cast, Vector3.new(0, 20, 0))
-FastCast2.AddAccelerationCast(cast, Vector3.new(0, -50, 0))
-
--- Terminate a cast early (fires CastTerminating and cleans up)
 FastCast2.TerminateCast(cast)
 ```
+
+Direct property changes are applied at the next simulation update. Parallel mode synchronizes changes to the owning worker automatically.
 
 
 ### -> Get started with the [FastCast2 documentation](https://weenachuangkud.github.io/FastCast2/docs/api-reference)

@@ -1648,5 +1648,66 @@ return function()
 			end)
 		end),
 
+		Framework.describe("FastCastParallel", function(test)
+			test("initializes and synchronizes direct cast properties", function(expect)
+				FastCast.DeInit()
+				runtimeInitialized = false
+				expect.cleanup(function()
+					FastCast.DeInit()
+					runtimeInitialized = false
+					FastCast.Init()
+					runtimeInitialized = true
+				end)
+
+				FastCast.InitParallel(2, "BulkMoveTo")
+				local arena = createArena(expect)
+				local container = createContainer(arena)
+				local behavior = FastCast.newBehavior()
+				behavior.MaxDistance = 100000
+				behavior.Acceleration = Vector3.zero
+				behavior.CosmeticBulletContainer = container
+				behavior.FastCastEventsConfig.UseOnStep = true
+
+				local castData = nil
+				local observedTrajectory = false
+				local caster = FastCast.new()
+				expect.cleanup(function()
+					caster:Destroy()
+				end)
+
+				caster.CastFire = function(cast)
+					castData = cast
+					cast.Position = Vector3.new(5, 10, 15)
+					cast.Velocity = Vector3.new(20, 30, 40)
+					cast.Acceleration = Vector3.new(0, -workspace.Gravity, 0)
+				end
+				caster.OnStep = function(cast)
+					local trajectory = cast.StateInfo and cast.StateInfo.Trajectory
+					if trajectory
+						and trajectory.Origin == Vector3.new(5, 10, 15)
+						and trajectory.InitialVelocity == Vector3.new(20, 30, 40)
+						and trajectory.Acceleration == Vector3.new(0, -workspace.Gravity, 0)
+					then
+						observedTrajectory = true
+					end
+				end
+
+				caster:RaycastFire(Vector3.zero, Vector3.xAxis, 60, behavior)
+
+				expect.truthy(
+					Framework.waitFor(function()
+						return observedTrajectory
+					end, HIT_TIMEOUT),
+					"parallel direct property changes were not synchronized to the owning worker"
+				)
+				expect.truthy(castData, "parallel CastFire did not expose the active cast")
+				expect.equal(getmetatable(castData), nil, "parallel ActiveCast should be a plain table")
+				expect.equal(castData.Mode, "Parallel", "parallel ActiveCast mode was not identified")
+
+				caster:Destroy()
+				arena:Destroy()
+			end)
+		end),
+
 	}
 end
