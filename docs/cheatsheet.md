@@ -6,28 +6,45 @@ sidebar_position: 2
 
 ## Runtime lifecycle
 
+Choose one backend when initializing the runtime:
+
 ```lua
--- Serial
+-- Initialize the Serial backend
 FastCast2.Init("BulkMoveTo")
 
--- Or Parallel (choose one backend)
+-- Initialize the Parallel backend instead
 FastCast2.InitParallel(4, "BulkMoveTo")
-
--- Pause and resume Serial mode
-FastCast2.Stop()
-FastCast2.Init() -- Resumes Serial
-
--- Or, if Parallel mode was initialized:
-FastCast2.Stop()
-FastCast2.InitParallel(4) -- Resumes Parallel
-
--- To switch from one backend to the other:
-FastCast2.DeInit()
-FastCast2.InitParallel(4) -- Start Parallel after Serial
--- Or use FastCast2.Init() to start Serial after Parallel
 ```
 
-Only one backend can be active at a time. Call `DeInit()` before switching between Serial and Parallel.
+To pause and resume the Serial backend, use:
+
+```lua
+FastCast2.Stop()
+FastCast2.Init() -- Resume the Serial backend
+```
+
+To pause and resume the Parallel backend, use:
+
+```lua
+FastCast2.Stop()
+FastCast2.InitParallel(4) -- Resume the Parallel backend
+```
+
+To switch from the Serial backend to the Parallel backend, use:
+
+```lua
+FastCast2.DeInit() -- Shut down the Serial backend
+FastCast2.InitParallel(4) -- Initialize the Parallel backend
+```
+
+To switch from the Parallel backend to the Serial backend, use:
+
+```lua
+FastCast2.DeInit() -- Shut down the Parallel backend
+FastCast2.Init() -- Initialize the Serial backend
+```
+
+Only one backend can be active at a time. Call `DeInit()` before switching between backends.
 
 ## Create a caster
 
@@ -48,7 +65,7 @@ caster:BlockcastFire(origin, Vector3.new(2, 2, 2), direction, 500, behavior)
 caster:SpherecastFire(origin, 2, direction, 500, behavior)
 ```
 
-Call `FastCast2.Init()` for Serial or `FastCast2.InitParallel(workerCount)` for Parallel before creating casters.
+Call `FastCast2.Init()` for the Serial backend or `FastCast2.InitParallel(workerCount)` for the Parallel backend before creating casters.
 
 ## FastCastBehavior
 
