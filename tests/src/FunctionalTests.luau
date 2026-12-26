@@ -582,6 +582,42 @@ return function()
 				arena:Destroy()
 			end)
 
+			test("ActiveCast uses plain writable trajectory properties", function(expect)
+				local arena = createArena(expect)
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+				local caster = newCaster(expect)
+				initializeRuntime()
+
+				local cast = caster:RaycastFire(Vector3.zero, Vector3.xAxis, 60, behavior)
+				expect.equal(getmetatable(cast), nil, "ActiveCast should not use a metatable")
+
+				local position = Vector3.new(5, 10, 15)
+				local velocity = Vector3.new(20, 30, 40)
+				local acceleration = Vector3.new(0, -workspace.Gravity, 0)
+
+				cast.Position = position
+				cast.Velocity = velocity
+				cast.Acceleration = acceleration
+
+				local applied = Framework.waitFor(function()
+					local trajectory = cast.StateInfo and cast.StateInfo.Trajectory
+					return trajectory
+						and trajectory.Origin == position
+						and trajectory.InitialVelocity == velocity
+						and trajectory.Acceleration == acceleration
+				end, HIT_TIMEOUT)
+
+				expect.truthy(applied, "direct ActiveCast property assignments were not applied")
+				expect.equal(cast.Position ~= nil, true, "Position should remain readable")
+				expect.equal(cast.Velocity ~= nil, true, "Velocity should remain readable")
+				expect.equal(cast.Acceleration, acceleration, "Acceleration should remain readable")
+
+				FastCast.TerminateCast(cast)
+				caster:Destroy()
+				arena:Destroy()
+			end)
+
 			test("MaxPiercesPerStep checks multiple hits in one movement segment", function(expect)
 				local arena = createArena(expect)
 				local container = createContainer(arena)
