@@ -493,7 +493,7 @@ return function()
 				end)
 				caster.OnStep = function(cast)
 					stepCount += 1
-					latestPosition = FastCast.GetPositionCast(cast)
+					latestPosition = cast.Position
 					latestRuntime = cast.StateInfo.TotalRuntime
 					latestDistance = cast.StateInfo.DistanceCovered
 				end
@@ -978,7 +978,7 @@ return function()
 				arena:Destroy()
 			end)
 
-			test("SetVelocity and SetAcceleration preserve cast position and runtime", function(expect)
+			test("direct velocity and acceleration changes preserve cast position and runtime", function(expect)
 				local arena = createArena(expect)
 				local container = createContainer(arena)
 				local behavior = makeBehavior(container)
@@ -987,17 +987,17 @@ return function()
 
 				local cast = caster:RaycastFire(Vector3.zero, Vector3.new(0, 0, -1), 60, behavior)
 				local runtime = cast.StateInfo.TotalRuntime
-				local position = FastCast.GetPositionCast(cast)
+				local position = cast.Position
 
-				FastCast.SetVelocity(cast, Vector3.new(10, 0, 0))
-				expect.equal(FastCast.GetPositionCast(cast), position, "SetVelocity changed the current position")
-				expect.equal(cast.StateInfo.TotalRuntime, runtime, "SetVelocity changed runtime")
-				expect.equal(FastCast.GetVelocityCast(cast), Vector3.new(10, 0, 0), "SetVelocity did not set velocity")
+				cast.Velocity = Vector3.new(10, 0, 0)
+				expect.equal(cast.Position, position, "changing velocity changed the current position")
+				expect.equal(cast.StateInfo.TotalRuntime, runtime, "changing velocity changed runtime")
+				expect.equal(cast.Velocity, Vector3.new(10, 0, 0), "direct velocity assignment did not update velocity")
 
-				FastCast.SetAcceleration(cast, Vector3.new(0, -workspace.Gravity, 0))
-				expect.equal(FastCast.GetPositionCast(cast), position, "SetAcceleration changed the current position")
-				expect.equal(cast.StateInfo.TotalRuntime, runtime, "SetAcceleration changed runtime")
-				expect.equal(FastCast.GetAccelerationCast(cast), Vector3.new(0, -workspace.Gravity, 0), "SetAcceleration did not set acceleration")
+				cast.Acceleration = Vector3.new(0, -workspace.Gravity, 0)
+				expect.equal(cast.Position, position, "changing acceleration changed the current position")
+				expect.equal(cast.StateInfo.TotalRuntime, runtime, "changing acceleration changed runtime")
+				expect.equal(cast.Acceleration, Vector3.new(0, -workspace.Gravity, 0), "direct acceleration assignment did not update acceleration")
 
 				FastCast.TerminateCast(cast)
 				caster:Destroy()
@@ -1026,12 +1026,12 @@ return function()
 				end
 				caster.OnStep = function(cast, deltaTime)
 					stepCount += 1
-					latestPosition = FastCast.GetPositionCast(cast)
+					latestPosition = cast.Position
 					if stepCount == 1 then
 						firstStepPosition = latestPosition
 						if deltaTime > 0 then
-							FastCast.SetVelocityCast(cast, Vector3.new(0, 0, -120))
-							velocityAfterRedirect = FastCast.GetVelocityCast(cast)
+							cast.Velocity = Vector3.new(0, 0, -120)
+							velocityAfterRedirect = cast.Velocity
 						end
 					end
 				end
@@ -1099,12 +1099,12 @@ return function()
 
 				local cast = firedCast :: any
 				FastCast.PauseCast(cast)
-				local pausedPosition = FastCast.GetPositionCast(cast)
+				local pausedPosition = cast.Position
 				local pausedRuntime = cast.StateInfo.TotalRuntime
 
 				task.wait(0.15)
 				expect.equal(cast.StateInfo.IsPaused, true, "cast did not enter paused state")
-				expect.equal(FastCast.GetPositionCast(cast), pausedPosition, "paused cast position changed")
+				expect.equal(cast.Position, pausedPosition, "paused cast position changed")
 				expect.equal(cast.StateInfo.TotalRuntime, pausedRuntime, "paused cast runtime advanced")
 				expect.equal(stepCount, 0, "OnStep fired while cast was paused")
 				expect.equal(lengthChangedCount, 0, "LengthChanged fired while cast was paused")
@@ -1112,7 +1112,7 @@ return function()
 				FastCast.ResumeCast(cast)
 				expect.truthy(
 					Framework.waitFor(function()
-						return stepCount > 0 and FastCast.GetPositionCast(cast) ~= pausedPosition
+						return stepCount > 0 and cast.Position ~= pausedPosition
 					end, HIT_TIMEOUT),
 					"cast did not resume moving"
 				)
@@ -1238,23 +1238,23 @@ return function()
 				expect.truthy(firedCast, "CastFire did not run")
 
 				local cast = firedCast :: any
-				FastCast.SetVelocityCast(cast, Vector3.new(0, 0, -100))
-				expect.near(FastCast.GetVelocityCast(cast), Vector3.new(0, 0, -100), 1e-3, "velocity was not set")
+				cast.Velocity = Vector3.new(0, 0, -100)
+				expect.near(cast.Velocity, Vector3.new(0, 0, -100), 1e-3, "velocity was not set")
 
-				FastCast.AddVelocityCast(cast, Vector3.new(10, 0, 0))
-				expect.near(FastCast.GetVelocityCast(cast), Vector3.new(10, 0, -100), 1e-3, "velocity was not added")
+				cast.Velocity += Vector3.new(10, 0, 0)
+				expect.near(cast.Velocity, Vector3.new(10, 0, -100), 1e-3, "velocity was not added")
 
-				FastCast.SetAccelerationCast(cast, Vector3.new(0, -10, 0))
-				expect.near(FastCast.GetAccelerationCast(cast), Vector3.new(0, -10, 0), 1e-3, "acceleration was not set")
+				cast.Acceleration = Vector3.new(0, -10, 0)
+				expect.near(cast.Acceleration, Vector3.new(0, -10, 0), 1e-3, "acceleration was not set")
 
-				FastCast.AddAccelerationCast(cast, Vector3.new(0, -5, 0))
-				expect.near(FastCast.GetAccelerationCast(cast), Vector3.new(0, -15, 0), 1e-3, "acceleration was not added")
+				cast.Acceleration += Vector3.new(0, -5, 0)
+				expect.near(cast.Acceleration, Vector3.new(0, -15, 0), 1e-3, "acceleration was not added")
 
-				FastCast.SetPositionCast(cast, Vector3.new(5, 5, 5))
-				expect.near(FastCast.GetPositionCast(cast), Vector3.new(5, 5, 5), 1e-3, "position was not set")
+				cast.Position = Vector3.new(5, 5, 5)
+				expect.near(cast.Position, Vector3.new(5, 5, 5), 1e-3, "position was not set")
 
-				FastCast.AddPositionCast(cast, Vector3.new(1, 0, 0))
-				expect.near(FastCast.GetPositionCast(cast), Vector3.new(6, 5, 5), 1e-3, "position was not added")
+				cast.Position += Vector3.new(1, 0, 0)
+				expect.near(cast.Position, Vector3.new(6, 5, 5), 1e-3, "position was not added")
 
 				FastCast.TerminateCast(cast)
 				caster:Destroy()
