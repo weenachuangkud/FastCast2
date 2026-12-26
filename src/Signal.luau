@@ -58,11 +58,6 @@ local function disconnect(self)
 		return
 	end
 
-	signal._listenerCount -= 1
-	if signal._listenerCount == 0 then
-		notifyListenerChanged(signal)
-	end
-
 	local prev = self._prev
 	local next = self._next
 
@@ -74,6 +69,11 @@ local function disconnect(self)
 
 	if next then
 		next._prev = prev
+	end
+
+	signal._listenerCount -= 1
+	if signal._listenerCount == 0 then
+		notifyListenerChanged(signal)
 	end
 end
 
