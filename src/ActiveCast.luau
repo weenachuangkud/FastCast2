@@ -19,11 +19,6 @@ type SpherecastVariant = { CastType: number, Radius: number }
 type RaycastVariant = { CastType: number }
 type CastVariants = RaycastVariant | BlockcastVariant | SpherecastVariant
 
-type ParallelCastData = {
-	ID: number,
-	FastCastEventsModule: ModuleScript?
-}
-
 
 --[[local CastVariantTypes = {
 	[CAST_TYPE_RAYCAST] = "Raycast",
@@ -50,7 +45,9 @@ function ActiveCast.createCastData(
 	velocity: Vector3 | number,
 	behavior: TypeDef.FastCastBehavior,
 	variant: CastVariants,
-	parallelData: ParallelCastData?
+	_parallel: boolean?,
+	activeCastID: number?,
+	eventModule: ModuleScript?
 ): any
 	local initialVelocity = if typeof(velocity) == "number" then direction * velocity else velocity
 	local initialOffset = behavior.InitialOffset or CFrame.identity
@@ -64,8 +61,8 @@ function ActiveCast.createCastData(
 		_LastVelocity = initialVelocity,
 		_LastAcceleration = behavior.Acceleration,
 		PreviousPosition = origin,
-		_LastOffset = parallelData and initialOffset or nil,
-		_LastUserData = parallelData and behavior.UserData or nil,
+		_LastOffset = _parallel and initialOffset or nil,
+		_LastUserData = _parallel and behavior.UserData or nil,
 		StateInfo = {
 			IsPaused = false,
 			TotalRuntime = 0,
@@ -76,7 +73,7 @@ function ActiveCast.createCastData(
 			HighFidelityBehavior = behavior.HighFidelityBehavior,
 			IsActivelyResimulating = false,
 			CancelHighResCast = false,
-			FastCastEventsConfig = parallelData and {
+			FastCastEventsConfig = _parallel and {
 				UseLengthChanged = behavior.FastCastEventsConfig.UseLengthChanged,
 				UseHit = behavior.FastCastEventsConfig.UseHit,
 				UsePierced = behavior.FastCastEventsConfig.UsePierced,
@@ -84,7 +81,7 @@ function ActiveCast.createCastData(
 				UseCanPierce = behavior.FastCastEventsConfig.UseCanPierce,
 				UseOnStep = behavior.FastCastEventsConfig.UseOnStep
 			} or nil,
-			FastCastEventsModuleConfig = parallelData and {
+			FastCastEventsModuleConfig = _parallel and {
 				UseLengthChanged = behavior.FastCastEventsModuleConfig.UseLengthChanged,
 				UseHit = behavior.FastCastEventsModuleConfig.UseHit,
 				UsePierced = behavior.FastCastEventsModuleConfig.UsePierced,
@@ -110,7 +107,7 @@ function ActiveCast.createCastData(
 			WorldRoot = workspace,
 			MaxDistance = behavior.MaxDistance or DEFAULT_MAX_DISTANCE,
 			CosmeticBulletObject = behavior.CosmeticBulletTemplate,
-			FastCastEventsModule = parallelData and parallelData.FastCastEventsModule or nil,
+			FastCastEventsModule = _parallel and eventModule or nil,
 		},
 
 		_Destroying = false,
@@ -119,8 +116,8 @@ function ActiveCast.createCastData(
 		CastVariant = variant,
 		CFrame = CFrame.new(origin),
 		Offset = initialOffset,
-		ID = parallelData and parallelData.ID or nil,
-		Mode = parallelData and "Parallel" or nil,
+		ID = _parallel and activeCastID or nil,
+		Mode = _parallel and "Parallel" or nil,
 	}
 
 	if variant.CastType == CAST_TYPE_BLOCKCAST then
