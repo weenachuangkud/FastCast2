@@ -96,11 +96,15 @@ end
 caster:RaycastFire(origin, direction, speed, behavior)
 ```
 
-The first argument is the number of Actor workers. Parallel mode supports Raycast, Blockcast, Spherecast, worker-side FastCastEventsModule callbacks, and both cosmetic movement modes. After `InitParallel`, `FastCast2.new()` and `FastCast2.newBehavior()` create parallel objects/configuration.
+The first argument to `InitParallel()` is the number of workers. Parallel mode supports Raycast, Blockcast, and Spherecast. It also supports `FastCastEventsModule` callbacks on workers and both cosmetic movement modes: `BulkMoveTo` and Motor6D.
 
-Parallel casters expose the same event style as serial casters. Set `behavior.FastCastEventsConfig.UseOnStep = true` to enable the main-thread `OnStep` signal. Use `FastCastEventsModuleConfig.UseOnStep` for worker-side OnStep callbacks.
+Call `FastCast2.new()` after `FastCast2.InitParallel()` to create a parallel caster. Call `FastCast2.newBehavior()` to create its behavior.
 
-Direct changes to `cast.Position`, `cast.Velocity`, and `cast.Acceleration` are synchronized to the owning Actor automatically. Parallel event callbacks receive cast snapshots, so read values refresh when another event is delivered. Cast IDs are local to each worker and should not be treated as globally unique.
+Parallel casters use the same events as serial casters. Set `behavior.FastCastEventsConfig.UseOnStep = true` to receive `OnStep` on the main thread. Set `behavior.FastCastEventsModuleConfig.UseOnStep = true` to run `OnStep` on workers.
+
+You can change `cast.Position`, `cast.Velocity`, and `cast.Acceleration` directly. FastCast2 sends these changes to the worker automatically.
+
+Parallel event callbacks receive a copy of the cast data. The copy updates when the next event fires. Each worker has its own cast IDs, so the same ID can exist on different workers.
 
 ---
 
