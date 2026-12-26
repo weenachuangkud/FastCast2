@@ -127,7 +127,7 @@ behavior.CosmeticBulletTemplate = ProjectileTemplate
 
 -- Serial Caster (รันบน main thread ใช้งานง่ายกว่า)
 local Caster = FastCast2.new()
-FastCast.Init("BulkMoveTo") -- movementMode
+FastCast2.Init("BulkMoveTo") -- movementMode
 
 -- Events (ตั้งค่าได้ก่อน Init)
 Caster.Hit = function(cast, result, velocity, bullet)
@@ -174,7 +174,7 @@ FastCast2 จะไม่ลบหรือคืน cosmetic bullet ให้�
 
 ```lua
 local Caster = FastCast2.new()
-FastCast.Init("Motor6D") -- movementMode = "Motor6D"
+FastCast2.Init("Motor6D") -- movementMode = "Motor6D"
 ```
 
 ทุก cast ที่ active จะได้รับการเชื่อมต่อ Motor6D โดยอัตโนมัติเมื่อลงทะเบียน และตัดการเชื่อมต่อเมื่อ cleanup
@@ -199,23 +199,23 @@ Config.CosmeticUpdateInterval = 3
 
 ### การจัดการ Cast
 
-แก้ไข cast ที่กำลัง active อยู่ระหว่าง runtime โดยใช้ static method ของ `FastCast`:
+สามารถอ่านและแก้ไข cast ที่กำลังทำงานอยู่ผ่าน property ของ cast ได้โดยตรง:
 
 ```lua
 -- อ่านค่าสถานะ
-local pos = FastCast2.GetPositionCast(cast)
-local vel = FastCast2.GetVelocityCast(cast)
-local accel = FastCast2.GetAccelerationCast(cast)
+local pos = cast.Position
+local vel = cast.Velocity
+local accel = cast.Acceleration
 
--- แก้ไขสถานะ (จะปรับ trajectory ให้อัตโนมัติ)
-FastCast2.SetPositionCast(cast, Vector3.new(0, 50, 0))
-FastCast2.SetVelocityCast(cast, Vector3.new(0, 100, 0))
-FastCast2.SetAccelerationCast(cast, Vector3.new(0, -workspace.Gravity, 0))
+-- แก้ไขสถานะ (trajectory จะอัปเดตใน simulation update ถัดไป)
+cast.Position = Vector3.new(0, 50, 0)
+cast.Velocity = Vector3.new(0, 100, 0)
+cast.Acceleration = Vector3.new(0, -workspace.Gravity, 0)
 
 -- การเปลี่ยนแปลงแบบสัมพัทธ์
-FastCast2.AddPositionCast(cast, Vector3.new(0, 10, 0))
-FastCast2.AddVelocityCast(cast, Vector3.new(0, 20, 0))
-FastCast2.AddAccelerationCast(cast, Vector3.new(0, -50, 0))
+cast.Position += Vector3.new(0, 10, 0)
+cast.Velocity += Vector3.new(0, 20, 0)
+cast.Acceleration += Vector3.new(0, -50, 0)
 
 -- ยกเลิก cast ก่อนเวลา (จะยิง event CastTerminating และ cleanup ให้)
 FastCast2.TerminateCast(cast)
