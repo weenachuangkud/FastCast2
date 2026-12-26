@@ -283,6 +283,7 @@ local DefaultFastCastEventsModule: ModuleScript? = nil
 local DestroyingCasters: { [number]: { caster: any, remaining: number } } = {}
 local TrackedCasts: { [Actor]: { [number]: any } } = {}
 local CastSyncConnection: RBXScriptConnection? = nil
+local ParallelDispatcher = nil
 
 BindCasterEventSignal = function(caster, eventName: string, signal)
 	local eventType = SIGNAL_EVENT_TYPES[eventName]
@@ -638,7 +639,6 @@ local FireQueue = {}
 local FireBatches = {}
 local FireUsed = {}
 local FireFlushConnection: RBXScriptConnection? = nil
-local ParallelDispatcher = nil
 
 local function QueueFire(request: { any })
 	FireQueue[#FireQueue + 1] = request
