@@ -13,13 +13,18 @@ FastCast2.Init("BulkMoveTo")
 -- Or Parallel (choose one backend)
 FastCast2.InitParallel(4, "BulkMoveTo")
 
--- Pause and resume the active backend
+-- Pause and resume Serial mode
 FastCast2.Stop()
-FastCast2.Init() -- Serial
-FastCast2.InitParallel(4) -- Parallel
+FastCast2.Init() -- Resumes Serial
 
--- Release the current backend before switching modes
+-- Or, if Parallel mode was initialized:
+FastCast2.Stop()
+FastCast2.InitParallel(4) -- Resumes Parallel
+
+-- To switch from one backend to the other:
 FastCast2.DeInit()
+FastCast2.InitParallel(4) -- Start Parallel after Serial
+-- Or use FastCast2.Init() to start Serial after Parallel
 ```
 
 Only one backend can be active at a time. Call `DeInit()` before switching between Serial and Parallel.
