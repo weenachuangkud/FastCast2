@@ -49,7 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 * `"SerialSimulation"` is no longer OOP-based and no longer creates a per-instance connection.
 * Replaced `"BindableEvent"` with Signal module (supports multiple listeners, function assignment still works)
-* Added the unified `FastCast2.InitParallel()` entry point
+* Added `FastCast2.InitParallel()` 
 * Added `"BindToSimulation"`
 * Consolidated `"TerminateCast"`
 * Parallel fire requests are now batched into one message per worker per frame
