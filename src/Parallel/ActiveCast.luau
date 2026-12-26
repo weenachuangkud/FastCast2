@@ -5,11 +5,7 @@
 
 local FastCastModule = script.Parent
 local TypeDef = require(FastCastModule:WaitForChild("TypeDefinitions"))
-local FastCastEnums = require(FastCastModule:WaitForChild("FastCastEnums"))
-
 local DEFAULT_MAX_DISTANCE = 1000
-
-local EnumCastTypes = FastCastEnums.CastType
 
 type CastVariant = { CastType: number, Size: Vector3?, Radius: number? }
 
@@ -121,9 +117,9 @@ function ActiveCast.createCastData(
 		}
 	end
 
-	if variant.CastType == EnumCastTypes.Blockcast then
+	if variant.CastType == 2 then
 		cast.RayInfo.Size = (variant :: BlockcastVariant).Size
-	elseif variant.CastType == EnumCastTypes.Spherecast then
+	elseif variant.CastType == 3 then
 		cast.RayInfo.Radius = (variant :: SpherecastVariant).Radius
 	end
 
