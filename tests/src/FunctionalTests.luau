@@ -2384,7 +2384,7 @@ return function()
 				arena:Destroy()
 			end)
 
-			test("DestroyVMs tears down workers and Init recreates the runtime", function(expect)
+			test("DeInit tears down workers and InitParallel recreates the runtime", function(expect)
 				local caster = createParallelCaster({
 					CastFire = function()
 					end,
@@ -2395,7 +2395,7 @@ return function()
 				behavior.VisualizeCastSettings.Debug_HitLifetime = 60
 
 				-- Start from an empty folder so this test can prove the active cast
-				-- creates adornments that DestroyVMs must remove.
+				-- creates adornments that DeInit must remove.
 				local visualizationFolder = workspace.Terrain:FindFirstChild("FastCastVisualizationObjects")
 				if visualizationFolder then
 					visualizationFolder:Destroy()
@@ -2412,14 +2412,14 @@ return function()
 				expect.equal(
 					workspace.Terrain:FindFirstChild("FastCastVisualizationObjects"),
 					nil,
-					"DestroyVMs did not remove debug visualization adornments"
+					"DeInit did not remove debug visualization adornments"
 				)
-				expect.equal(caster.CasterId ~= nil, true, "DestroyVMs destroyed the caster object")
+				expect.equal(caster.CasterId ~= nil, true, "DeInit destroyed the caster object")
 
 				local ok = pcall(function()
 					caster:RaycastFire(Vector3.zero, Vector3.yAxis, 60, behavior)
 				end)
-				expect.equal(ok, false, "casts should require Init after DestroyVMs")
+				expect.equal(ok, false, "casts should require Init after DeInit")
 
 				FastCast.InitParallel(2, "BulkMoveTo")
 				parallelRuntimeInitialized = true
