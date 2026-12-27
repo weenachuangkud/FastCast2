@@ -1812,7 +1812,7 @@ return function()
 			end)
 		end),
 
-		Framework.describe("FastCast — Parallel-specific coverage", function(test)
+		Framework.describe("FastCastParallel", function(test)
 			-- Mark the start of tests that cover Parallel-specific behavior.
 			print("FASTCAST2 PARALLEL-ONLY TESTS")
 			registerParallelCastTypes(test)
@@ -2160,7 +2160,7 @@ return function()
 				local distanceCovered = cast.StateInfo.DistanceCovered
 
 				cast.Velocity = Vector3.new(0, 0, -100)
-								task.wait(0.1)
+				task.wait(0.1)
 
 				expect.equal(cast.StateInfo.Trajectory, trajectory, "trajectory table reference changed")
 				expect.equal(cast.StateInfo.TotalRuntime, totalRuntime, "automatic sync overwrote worker-owned runtime")
@@ -2199,7 +2199,7 @@ return function()
 
 				local cast = firedCast :: any
 				cast.RayInfo.MaxDistance = 1
-								-- A tracked UserData change also sends the current RayInfo snapshot.
+				-- A tracked UserData change also sends the current RayInfo snapshot.
 				cast.UserData = {}
 				task.wait()
 				FastCast.ResumeCast(cast)
@@ -2364,7 +2364,7 @@ return function()
 
 				local cast = firedCast :: any
 				cast.Position = Vector3.new(10, 10, 10)
-								task.wait(0.1)
+				task.wait(0.1)
 
 				expect.near(cast.Position, Vector3.new(10, 10, 10), 1e-3, "automatic synchronization changed the local cast")
 
