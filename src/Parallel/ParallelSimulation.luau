@@ -63,7 +63,8 @@ local EVT_HIT = 2
 local EVT_PIERCED = 3
 local EVT_CAST_TERMINATING = 4
 local EVT_ON_STEP = 5
-local EVT_CAST_REMOVED = 6
+local EVT_BATCH = 7
+local EVT_CAST_REMOVED = 9
 
 --[[
 	Shoutout to DrSinek for some code
@@ -810,7 +811,7 @@ local function FireQueuedEvents()
 	end
 
 	if batchCount > 0 then
-		BaseCastRef.Output:Fire("Batch", batch)
+		BaseCastRef.Output:Fire(EVT_BATCH, batch)
 	end
 end
 
