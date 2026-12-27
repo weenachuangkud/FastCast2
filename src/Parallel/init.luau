@@ -887,6 +887,11 @@ function FastCast._DestroyVMs()
 		FinalizeDestroyedCaster(casterId)
 	end
 
+	local visualizationFolder = workspace.Terrain:FindFirstChild(DefaultConfigs.VisualizationFolderName)
+	if visualizationFolder then
+		visualizationFolder:Destroy()
+	end
+
 	RuntimeMovementMode = "BulkMoveTo"
 	RuntimeDestroying = false
 
