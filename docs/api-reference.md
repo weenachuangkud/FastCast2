@@ -2,7 +2,7 @@
 
 ### 1.0 Runtime Lifecycle
 
-The Serial implementation uses a shared singleton runtime. Call `FastCast2.Init(movementMode?)` to initialize it and start simulation. `Init` is a module-level function and must use dot syntax. Calling it again while running is safe; after `FastCast2.Stop()`, calling `FastCast2.Init()` resumes simulation without reinitializing the runtime. Passing a movement mode to `Init` on an initialized runtime switches to that mode.
+FastCast2 provides two mutually exclusive simulation backends. Call `FastCast2.Init(movementMode?)` for Serial mode or `FastCast2.InitParallel(numWorkers, movementMode?, eventsModule?)` for Parallel mode. `Init` is a module-level function and must use dot syntax. Calling it again while running is safe; after `FastCast2.Stop()`, calling `FastCast2.Init()` resumes simulation without reinitializing the runtime. Passing a movement mode to `Init` on an initialized runtime switches to that mode.
 
 ```lua
 FastCast2.Init("BulkMoveTo") -- Initialize with a movement mode
@@ -15,9 +15,16 @@ FastCast2.Init()
 
 -- Switch movement mode on the initialized runtime:
 FastCast2.Init("Motor6D")
+
+-- Parallel mode:
+FastCast2.DeInit()
+FastCast2.InitParallel(4, "BulkMoveTo")
+
+-- Release the active backend before switching modes:
+FastCast2.DeInit()
 ```
 
-`Stop()` disconnects simulation updates; it does not destroy active casts or reset the runtime. Active casts resume when simulation starts again. If `Config.SimulationMode` is changed while stopped, the next `Init()` uses the updated mode. You can change movement mode by passing it to `FastCast2.Init(movementMode)`, or call `FastCast2.SetMovementModeEnabled(enabled, mode)` on an initialized runtime.
+`Stop()` disconnects simulation updates but retains active casts and the worker pool. Call the matching initializer again to resume. `DeInit()` releases the active backend; call it before switching between Serial and Parallel. Movement mode can also be changed with `FastCast2.SetMovementModeEnabled(enabled, mode)`.
 
 ---
 
@@ -72,7 +79,36 @@ Switch the shared Serial runtime's mode at runtime with `FastCast2.SetMovementMo
 
 ---
 
-### 1.2 Fire Methods
+### 1.2 Parallel Mode
+
+Initialize the worker pool before creating parallel casters:
+
+```lua
+FastCast2.InitParallel(4, "BulkMoveTo")
+
+local behavior = FastCast2.newBehavior()
+local caster = FastCast2.new()
+
+caster.Hit = function(cast, result, velocity, cosmeticBullet)
+	print("Hit:", result.Instance)
+end
+
+caster:RaycastFire(origin, direction, speed, behavior)
+```
+
+The first argument to `InitParallel()` is the number of workers. Parallel mode supports Raycast, Blockcast, and Spherecast. It also supports `FastCastEventsModule` callbacks on workers and both cosmetic movement modes: `BulkMoveTo` and Motor6D.
+
+Call `FastCast2.new()` after `FastCast2.InitParallel()` to create a parallel caster. Call `FastCast2.newBehavior()` to create its behavior.
+
+Parallel casters use the same events as serial casters. Set `behavior.FastCastEventsConfig.UseOnStep = true` to receive `OnStep` on the main thread. Set `behavior.FastCastEventsModuleConfig.UseOnStep = true` to run `OnStep` on workers.
+
+You can change `cast.Position`, `cast.Velocity`, and `cast.Acceleration` directly. FastCast2 sends these changes to the worker automatically.
+
+Parallel event callbacks receive a copy of the cast data. The copy updates when the next event fires. Each worker has its own cast IDs, so the same ID can exist on different workers.
+
+---
+
+### 1.3 Fire Methods
 
 The serial caster supports all three fire methods:
 
@@ -98,41 +134,32 @@ caster:SpherecastFire(Vector3.new(0, 5, 0), 3, Vector3.new(0, 0, -1), 500, behav
 
 ---
 
-### 1.3 Cast Manipulation (static methods on `FastCast`)
+### 1.4 Cast Manipulation
+
+Active casts expose writable trajectory properties directly:
 
 ```lua
--- Getters
-FastCast2.GetPositionCast(cast) → Vector3
-FastCast2.GetVelocityCast(cast) → Vector3
-FastCast2.GetAccelerationCast(cast) → Vector3
+local cast = caster:RaycastFire(origin, direction, speed, behavior)
 
--- Setters (modifies trajectory, triggers CancelHighResCast)
-FastCast2.SetVelocityCast(cast, velocity) → ()
-FastCast2.SetAccelerationCast(cast, acceleration) → ()
-FastCast2.SetPositionCast(cast, position) → ()
+-- Read current state
+local position = cast.Position
+local velocity = cast.Velocity
+local acceleration = cast.Acceleration
 
--- Adders (relative modification)
-FastCast2.AddPositionCast(cast, position) → ()
-FastCast2.AddVelocityCast(cast, velocity) → ()
-FastCast2.AddAccelerationCast(cast, acceleration) → ()
+-- Change trajectory while the cast is active
+cast.Position = result.Position + Vector3.new(0, 2, 0)
+cast.Velocity = Vector3.new(0, 100, 0)
+cast.Acceleration = Vector3.new(0, -workspace.Gravity, 0)
 
--- Termination
-FastCast2.TerminateCast(cast) → ()
+-- Terminate a cast early
+FastCast2.TerminateCast(cast)
 ```
 
-```lua
--- Example: modify a cast mid-flight
-local function onHit(cast, result, velocity, bullet)
-	-- Deflect the projectile upward on hit
-	FastCast2.SetVelocityCast(cast, Vector3.new(0, 100, 0))
-	FastCast2.SetPositionCast(cast, result.Position + Vector3.new(0, 2, 0))
-
-end
-```
+Serial Fire methods return the active cast. Parallel Fire methods queue requests; use the cast received by `CastFire` or another cast event. Parallel direct-property edits are synchronized automatically.
 
 ---
 
-### 1.4 Lifecycle
+### 1.5 Lifecycle
 
 ```lua
 caster:Destroy()  -- Cleans up the caster's simulation state and event signals
@@ -181,6 +208,8 @@ behavior.VisualizeCastSettings = {
 | `CloneTemplate` | `boolean` | `true` | Clone CosmeticBulletTemplate or not  |
 | `UserData` | `any` | `nil` | Arbitrary data accessible on the cast |
 
+Parallel behaviors also include `FastCastEventsConfig` and `FastCastEventsModuleConfig`. Set `FastCastEventsConfig.UseOnStep = true` to enable the main-thread `OnStep` signal, or `FastCastEventsModuleConfig.UseOnStep = true` for worker-side module callbacks.
+
 
 ---
 
@@ -188,12 +217,15 @@ behavior.VisualizeCastSettings = {
 
 ### 3.1 What is ActiveCast
 
-ActiveCast represents a projectile in flight. Its simulation state is stored directly on the cast (AoS). Individual casts do not expose a cast ID; the serial simulation stores and queues cast references directly.
+ActiveCast represents a projectile in flight. Its public trajectory is stored directly on the cast. Serial casts do not expose an individual cast ID; parallel casts have an Actor-local ID used internally by their worker.
 
 ### 3.2 Data Structure
 
 ```lua
 cast.CasterId: number       -- ID of the caster that fired this cast
+cast.Position: Vector3        -- Current position
+cast.Velocity: Vector3        -- Current velocity
+cast.Acceleration: Vector3    -- Current acceleration
 cast.PreviousPosition: Vector3 -- Position at the start of the most recent simulation step
 cast.CFrame: CFrame          -- Current cosmetic bullet CFrame
 cast.Offset: CFrame          -- Local-space cosmetic offset; can be changed while the cast is active

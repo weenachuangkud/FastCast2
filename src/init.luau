@@ -82,6 +82,9 @@ export type OnStepFunction = TypeDef.OnStepFunction
 
 export type VisualizeCastSettings = TypeDef.VisualizeCastSettings
 export type CasterSerial = TypeDef.CasterSerial
+export type CasterParallel = TypeDef.CasterParallel
+export type FastCastEventsConfig = TypeDef.FastCastEventsConfig
+export type FastCastEventsModuleConfig = TypeDef.FastCastEventsModuleConfig
 
 export type FastCastBehavior = TypeDef.FastCastBehavior
 
@@ -225,6 +228,8 @@ end
 local FastCast = {}
 local NextCasterId = 0
 local RuntimeInitialized = false
+local RuntimeMode: "Serial" | "Parallel" | nil = nil
+local ParallelBackend = nil
 FastCast.HighFidelityBehavior = {
 	Default = 1,
 	Automatic = 2,
@@ -271,6 +276,10 @@ end
 	@return FastCastBehavior
 ]=]
 function FastCast.newBehavior(): TypeDef.FastCastBehavior
+	if RuntimeMode == "Parallel" and ParallelBackend then
+		return ParallelBackend.newBehavior()
+	end
+
 	return deepCopyTable(DefaultConfigs.FastCastBehavior) :: TypeDef.FastCastBehavior
 end
 
@@ -292,6 +301,11 @@ end
 	@param mode "BulkMoveTo" | "Motor6D" -- The movement mode used by all Serial casters.
 ]=]
 function FastCast.SetMovementModeEnabled(enabled: boolean, mode: "BulkMoveTo" | "Motor6D")
+	if RuntimeMode == "Parallel" and ParallelBackend then
+		ParallelBackend.SetMovementModeEnabled(enabled, mode)
+		return
+	end
+
 	if not RuntimeInitialized then
 		return
 	end
@@ -307,6 +321,11 @@ end
 	@within FastCast
 ]=]
 function FastCast.Stop()
+	if RuntimeMode == "Parallel" and ParallelBackend then
+		ParallelBackend.Stop()
+		return
+	end
+
 	if not RuntimeInitialized then
 		return
 	end
@@ -315,6 +334,10 @@ function FastCast.Stop()
 end
 
 function FastCast.Init(movementMode: "BulkMoveTo" | "Motor6D"?)
+	if RuntimeMode == "Parallel" then
+		error("FastCast is already initialized in parallel mode. Call FastCast.DeInit() first.")
+	end
+
 	if RuntimeInitialized then
 		if movementMode then
 			FastCast.SetMovementModeEnabled(true, movementMode)
@@ -326,6 +349,43 @@ function FastCast.Init(movementMode: "BulkMoveTo" | "Motor6D"?)
 
 	SerialSimulation.Init(movementMode)
 	RuntimeInitialized = true
+	RuntimeMode = "Serial"
+end
+
+--[=[
+	Initialize the parallel simulation backend. Serial and parallel runtimes
+	are mutually exclusive; call DeInit before switching modes.
+]=]
+function FastCast.InitParallel(
+	numWorkers: number,
+	movementMode: "BulkMoveTo" | "Motor6D"?,
+	FastCastEventsModule: ModuleScript?
+)
+	if RuntimeInitialized or RuntimeMode == "Serial" then
+		error("FastCast is already initialized in serial mode. Call FastCast.DeInit() first.")
+	end
+
+	if not ParallelBackend then
+		ParallelBackend = require(script:WaitForChild("Parallel"))
+	end
+
+	ParallelBackend.Init(numWorkers, movementMode, FastCastEventsModule)
+	RuntimeMode = "Parallel"
+end
+
+--[=[
+	Stop and release the currently active simulation backend.
+	Existing caster objects should be destroyed before switching modes.
+]=]
+function FastCast.DeInit()
+	if RuntimeMode == "Parallel" and ParallelBackend then
+		ParallelBackend._DestroyVMs()
+	elseif RuntimeMode == "Serial" then
+		SerialSimulation.Stop()
+	end
+
+	RuntimeInitialized = false
+	RuntimeMode = nil
 end
 
 --[=[
@@ -428,6 +488,11 @@ end
 	@within FastCast
 ]=]
 function FastCast.PauseCast(cast: any)
+	if cast and cast.Mode == "Parallel" and ParallelBackend then
+		ParallelBackend.PauseCast(cast)
+		return
+	end
+
 	if not cast or not cast.StateInfo or cast._Destroying or cast._TerminationQueued then
 		return
 	end
@@ -443,6 +508,11 @@ end
 	@within FastCast
 ]=]
 function FastCast.ResumeCast(cast: any)
+	if cast and cast.Mode == "Parallel" and ParallelBackend then
+		ParallelBackend.ResumeCast(cast)
+		return
+	end
+
 	if not cast or not cast.StateInfo or cast._Destroying or cast._TerminationQueued then
 		return
 	end
@@ -460,6 +530,11 @@ end
 	Note: If EndTime is already set, the cast is already terminated and this function returns early.
 ]=]
 function FastCast.TerminateCast(cast: any)
+	if cast and cast.Mode == "Parallel" and ParallelBackend then
+		ParallelBackend.TerminateCast(cast)
+		return
+	end
+
 	if not cast or not cast.StateInfo or cast._Destroying or cast._TerminationQueued then
 		return
 	end
@@ -479,6 +554,10 @@ end
 	@return Caster
 ]=]
 function FastCast.new()
+	if RuntimeMode == "Parallel" and ParallelBackend then
+		return ParallelBackend.new()
+	end
+
 	NextCasterId += 1
 
 	local events = NewCasterSignals()

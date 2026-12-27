@@ -34,7 +34,7 @@
 **FastCast2** เป็น **ไลบรารี projectile สำหรับ Roblox** ที่ออกแบบมาเพื่อจำลอง projectile ได้เป็น **หลักพัน** โดยไม่ต้องพึ่งการ replicate physics <br />
 เนื่องจาก FastCast ไม่ได้รับการดูแลอย่างต่อเนื่องจาก [EtiTheSpirit](https://github.com/EtiTheSpirit) แล้ว repo นี้จึงสานต่อโปรเจกต์นี้ด้วยการอัปเดตและปรับปรุงต่างๆ
 
-repo นี้มีระบบจำลองแบบ Serial ส่วนระบบ Parallel แยกไปอยู่ที่ [FastCast2Parallel](https://github.com/weenachuangkud/FastCast2Parallel)
+FastCast2 รวมระบบจำลองทั้งแบบ Serial และ Parallel ไว้ใน repo เดียวกัน โดยเลือกโหมดตอนเริ่มต้น runtime
 
 ---
 
@@ -42,7 +42,7 @@ repo นี้มีระบบจำลองแบบ Serial ส่วนร�
 
 - ปรับแต่งได้หลากหลาย
 - ไลบรารี projectile ที่ยืดหยุ่น
-- จำลอง projectile แบบ Serial บน main thread
+- รองรับ Parallel luau
 - ใช้งานง่าย ผสานเข้ากับโปรเจกต์ได้สะดวก
 - รองรับ Raycast, Blockcast และ Spherecast
 - รองรับ BulkMoveTo/Motor6D
@@ -81,6 +81,35 @@ FastCast2 เป็นโปรเจกต์ open-source และยินด
 4. รัน `wally install` แล้วก็พร้อมใช้งานได้เลย
 
 หมายเหตุ: ขั้นตอนนี้ไม่รวมการตั้งค่า rojo
+
+---
+
+## การใช้งาน Parallel mode
+
+เรียก `InitParallel` เพื่อจำลอง projectile ผ่าน Actor workers โดยระบบจะสร้าง worker scripts ให้อัตโนมัติ
+
+```lua
+local FastCast2 = require(ReplicatedStorage.FastCast2)
+
+FastCast2.InitParallel(4, "BulkMoveTo")
+
+local behavior = FastCast2.newBehavior()
+local caster = FastCast2.new()
+
+caster.Hit = function(cast, result)
+	print("Hit:", result.Instance)
+end
+
+caster:RaycastFire(origin, direction, speed, behavior)
+
+FastCast2.Stop()   -- หยุด simulation แต่เก็บ worker pool ไว้
+FastCast2.InitParallel(4) -- เริ่มทำงานต่อ
+FastCast2.DeInit() -- ปิดและทำลาย worker pool
+```
+
+กำหนดจำนวน worker เป็น argument แรก และสามารถใช้ Raycast, Blockcast, Spherecast, FastCastEventsModule, BulkMoveTo และ Motor6D ได้
+
+เลือกใช้งานได้ครั้งละหนึ่ง backend เท่านั้น ควร Destroy caster เดิมและเรียก `DeInit()` ก่อนเปลี่ยนระหว่าง Serial และ Parallel Direct property ของ cast ได้แก่ `Position`, `Velocity` และ `Acceleration` จะถูก sync ไปยัง worker อัตโนมัติ โดย cast ที่ได้รับจาก event ใน Parallel เป็น snapshot ซึ่งจะอัปเดตเมื่อมี event ถัดไป
 
 ---
 

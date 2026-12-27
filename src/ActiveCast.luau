@@ -44,9 +44,13 @@ function ActiveCast.createCastData(
 	direction: Vector3,
 	velocity: Vector3 | number,
 	behavior: TypeDef.FastCastBehavior,
-	variant: CastVariants
+	variant: CastVariants,
+	_parallel: boolean?,
+	activeCastID: number?,
+	eventModule: ModuleScript?
 ): any
 	local initialVelocity = if typeof(velocity) == "number" then direction * velocity else velocity
+	local initialOffset = behavior.InitialOffset or CFrame.identity
 
 	local cast = {
 		Caster = BaseCast,
@@ -57,6 +61,8 @@ function ActiveCast.createCastData(
 		_LastVelocity = initialVelocity,
 		_LastAcceleration = behavior.Acceleration,
 		PreviousPosition = origin,
+		_LastOffset = _parallel and initialOffset or nil,
+		_LastUserData = _parallel and behavior.UserData or nil,
 		StateInfo = {
 			IsPaused = false,
 			TotalRuntime = 0,
@@ -85,6 +91,7 @@ function ActiveCast.createCastData(
 			WorldRoot = workspace,
 			MaxDistance = behavior.MaxDistance or DEFAULT_MAX_DISTANCE,
 			CosmeticBulletObject = behavior.CosmeticBulletTemplate,
+			FastCastEventsModule = _parallel and eventModule or nil,
 		},
 
 		_Destroying = false,
@@ -92,7 +99,9 @@ function ActiveCast.createCastData(
 		Type = variant.CastType,
 		CastVariant = variant,
 		CFrame = CFrame.new(origin),
-		Offset = behavior.InitialOffset or CFrame.identity,
+		Offset = initialOffset,
+		ID = _parallel and activeCastID or nil,
+		Mode = _parallel and "Parallel" or nil,
 	}
 
 	if variant.CastType == CAST_TYPE_BLOCKCAST then

@@ -49,7 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 * `"SerialSimulation"` is no longer OOP-based and no longer creates a per-instance connection.
 * Replaced `"BindableEvent"` with Signal module (supports multiple listeners, function assignment still works)
-* Simplified `"FastCastParallel:Init"` API
+* Added `FastCast2.InitParallel()` 
 * Added `"BindToSimulation"`
 * Consolidated `"TerminateCast"`
 * Parallel fire requests are now batched into one message per worker per frame
@@ -60,7 +60,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 * A lot of optimizations
 * Major code improvements
 * Improved documentation
-* Separated parallel simulation into [FastCast2Parallel](https://github.com/weenachuangkud/FastCast2Parallel); this repository now contains the serial implementation.
+* Integrated the parallel backend into FastCast2 behind `InitParallel()`; Serial and Parallel remain separate implementations selected through the shared module API.
+* Parallel ActiveCast trajectory state is exposed through direct `Position`, `Velocity`, and `Acceleration` properties with automatic worker synchronization.
+* Parallel simulation state now uses per-cast AoS records.
 
 ### Removed
 

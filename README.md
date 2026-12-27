@@ -34,7 +34,7 @@ Unofficial continuation of FastCast for Roblox
 **FastCast2** It's a **Roblox projectile library**, designed to simulate **thousands** of projectiles without relying on physics replication. <br />
 Because FastCast is no longer actively maintained by [EtiTheSpirit](https://github.com/EtiTheSpirit), this repository continues the project with updates and adaptations.
 
-This repository provides the serial implementation. Parallel simulation is maintained separately in [FastCast2Parallel](https://github.com/weenachuangkud/FastCast2Parallel).
+FastCast2 includes both serial and parallel simulation backends. Select the backend once when initializing the shared runtime.
 
 ---
 
@@ -42,7 +42,7 @@ This repository provides the serial implementation. Parallel simulation is maint
 
 - Highly customizable
 - Versatile projectile library
-- Serial simulation on the main thread
+- Parallel luau support
 - Easy to use and integrate
 - Raycast and Blockcast, Spherecast support
 - BulkMoveTo/Motor6D support
@@ -114,9 +114,45 @@ FastCast2.Init()             -- Resume the existing runtime
 FastCast2.Init("Motor6D")
 ```
 
-`Stop()` disconnects the simulation update loop. It does not destroy active casts or reset the shared runtime; existing casts resume when simulation starts again. In FastCast2Parallel, the worker runtime is retained as well.
+`Stop()` disconnects the simulation update loop. It does not destroy active casts or reset the shared runtime; existing casts resume when simulation starts again. Parallel mode retains its worker pool as well.
 
 If you change `Config.SimulationMode` while stopped, the next `Init()` starts the simulation using the updated mode. Configure simulation settings before resuming. You can also change the movement mode directly on an initialized runtime with `FastCast2.SetMovementModeEnabled(true, mode)`. This setter uses dot syntax and expects both `enabled` and `mode`.
+
+### Parallel mode
+
+Use `InitParallel` to run casts on Actor workers. The worker scripts are cloned into the appropriate script container automatically.
+
+```lua
+local FastCast2 = require(ReplicatedStorage.FastCast2)
+
+FastCast2.InitParallel(4, "BulkMoveTo")
+
+local behavior = FastCast2.newBehavior()
+local caster = FastCast2.new()
+
+caster.Hit = function(cast, result, velocity, cosmetic)
+	print("Hit:", result.Instance)
+end
+
+caster:RaycastFire(origin, direction, speed, behavior)
+
+-- Stop simulation but keep the worker pool:
+FastCast2.Stop()
+FastCast2.InitParallel(4)
+
+-- Release the worker pool:
+FastCast2.DeInit()
+```
+
+The first argument to `InitParallel()` is the number of workers. Parallel mode supports Raycast, Blockcast, and Spherecast. It also supports `FastCastEventsModule` callbacks on workers, `BulkMoveTo`, and Motor6D movement.
+
+Call `FastCast2.new()` after `FastCast2.InitParallel()` to create a parallel caster. Call `FastCast2.newBehavior()` to create its behavior. FastCast2 selects the correct behavior for the active mode.
+
+Only one mode can run at a time. Destroy all casters and call `FastCast2.DeInit()` before switching between `FastCast2.Init()` and `FastCast2.InitParallel()`.
+
+You can change a parallel cast's `Position`, `Velocity`, and `Acceleration` directly. FastCast2 sends these changes to the worker automatically.
+
+Parallel event callbacks receive a copy of the cast data. The copy updates when the next event fires.
 
 ## Quick start
  
