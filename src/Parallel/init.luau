@@ -70,7 +70,7 @@ local RunService = game:GetService("RunService")
 -- Requires
 local Signal = require(script.Parent:WaitForChild("Signal"))
 local TypeDef = require(script.Parent:WaitForChild("TypeDefinitions"))
-local DefaultConfigs = require(script:WaitForChild("DefaultConfigs"))
+local DefaultConfigs = require(script.Parent:WaitForChild("DefaultConfigs"))
 local DispatcherModule = script:WaitForChild("FastCastVMs")
 local Dispatcher = require(DispatcherModule)
 
