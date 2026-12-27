@@ -1172,8 +1172,7 @@ function FastCast.TerminateCast(cast: vaildcast)
 
 	cast._Destroying = true
 
-	local eventsCfg = cast.StateInfo and cast.StateInfo.FastCastEventsConfig
-	if eventsCfg and eventsCfg.UseCastTerminating then
+	if caster._eventFlags[EVENT_TYPE_CAST_TERMINATING] then
 		caster.Output:Fire(EVENT_TYPE_CAST_TERMINATING, cast)
 	end
 
