@@ -2205,8 +2205,7 @@ return function()
 
 				local cast = firedCast :: any
 				cast.RayInfo.MaxDistance = 1
-				-- A tracked UserData change also sends the current RayInfo snapshot.
-				cast.UserData = {}
+				-- Wait for automatic PreSimulation sync before resuming.
 				task.wait()
 				FastCast.ResumeCast(cast)
 
@@ -2261,7 +2260,7 @@ return function()
 
 				firedCast.StateInfo.MaxPiercesPerStep = 2
 				firedCast.Velocity = Vector3.new(0, 0, -1200)
-				-- Velocity is tracked; the worker snapshot also includes MaxPiercesPerStep.
+				-- Wait for automatic PreSimulation sync before resuming.
 				task.wait()
 				FastCast.ResumeCast(firedCast)
 
