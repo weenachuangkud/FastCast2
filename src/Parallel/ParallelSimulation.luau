@@ -100,8 +100,6 @@ type ParallelCastData = {
 	IsActivelyResimulating: boolean,
 	CancelHighResCast: boolean,
 	Trajectory: TypeDef.CastTrajectory,
-	FastCastEventsModuleConfig: TypeDef.FastCastEventsModuleConfig,
-	FastCastEventsConfig: TypeDef.FastCastEventsConfig,
 	VisualizeCasts: boolean,
 	VisualizeCastSettings: TypeDef.VisualizeCastSettings,
 	RayInfo: TypeDef.CastRayInfo | TypeDef.BlockCastRayInfo | TypeDef.SphereCastRayInfo,
@@ -546,20 +544,6 @@ local function HasCasterEventForCast(castID: number, eventType: number): boolean
 	return cast ~= nil and HasCasterEvent(cast.CasterId, eventType)
 end
 
-local PUBLIC_EVENT_CONFIG_NAMES = {
-	[EVT_LENGTH_CHANGED] = "UseLengthChanged",
-	[EVT_HIT] = "UseHit",
-	[EVT_PIERCED] = "UsePierced",
-	[EVT_CAST_TERMINATING] = "UseCastTerminating",
-	[EVT_ON_STEP] = "UseOnStep",
-}
-
-local MODULE_EVENT_CONFIG_NAMES = {
-	[EVT_LENGTH_CHANGED] = "UseLengthChanged",
-	[EVT_HIT] = "UseHit",
-	[EVT_PIERCED] = "UsePierced",
-}
-
 local MODULE_EVENT_NAMES = {
 	[EVT_LENGTH_CHANGED] = "LengthChanged",
 	[EVT_HIT] = "Hit",
@@ -572,30 +556,14 @@ local function ShouldQueueEvent(castID: number, eventType: number): boolean
 		return true
 	end
 
-	local castData = casts_Data[castID]
-	if not castData then
-		return false
-	end
-
-	local publicConfigName = PUBLIC_EVENT_CONFIG_NAMES[eventType]
-	local publicConfig = castData.FastCastEventsConfig
-	if publicConfigName
-		and publicConfig
-		and publicConfig[publicConfigName]
-		and HasCasterEventForCast(castID, eventType)
-	then
+	if HasCasterEventForCast(castID, eventType) then
 		return true
 	end
 
-	local moduleConfigName = MODULE_EVENT_CONFIG_NAMES[eventType]
 	local moduleEventName = MODULE_EVENT_NAMES[eventType]
-	local moduleConfig = castData.FastCastEventsModuleConfig
-	local moduleEvents = castData.FastCastEvents
-
-	return moduleConfigName ~= nil
-		and moduleConfig ~= nil
-		and moduleConfig[moduleConfigName] == true
-		and moduleEventName ~= nil
+	local castData = casts_Data[castID]
+	local moduleEvents = castData and castData.FastCastEvents
+	return moduleEventName ~= nil
 		and moduleEvents ~= nil
 		and type(moduleEvents[moduleEventName]) == "function"
 end
@@ -651,8 +619,6 @@ local function FireQueuedEvents()
 			continue
 		end
 
-		local moduleConfig = castData.FastCastEventsModuleConfig
-		local eventConfig = castData.FastCastEventsConfig
 		local fastCastEvents = castData.FastCastEvents
 
 		if eventType == EVT_LENGTH_CHANGED then
@@ -662,10 +628,7 @@ local function FireQueuedEvents()
 			local velocity = args[4]
 			local cosmetic = args[5]
 
-			if eventConfig
-				and eventConfig.UseLengthChanged
-				and HasCasterEventForCast(castID, EVT_LENGTH_CHANGED)
-			then
+			if HasCasterEventForCast(castID, EVT_LENGTH_CHANGED) then
 				batchCount += 1
 				local record = GetBatchRecord()
 				record[1] = EVT_LENGTH_CHANGED
@@ -675,11 +638,7 @@ local function FireQueuedEvents()
 				batch[batchCount] = record
 			end
 
-			if moduleConfig
-				and moduleConfig.UseLengthChanged
-				and fastCastEvents
-				and fastCastEvents.LengthChanged
-			then
+			if fastCastEvents and type(fastCastEvents.LengthChanged) == "function" then
 				fastCastEvents.LengthChanged(
 					cast,
 					lastPoint,
@@ -695,10 +654,7 @@ local function FireQueuedEvents()
 			local velocity = args[2]
 			local cosmetic = args[3]
 
-			if eventConfig
-				and eventConfig.UseHit
-				and HasCasterEventForCast(castID, EVT_HIT)
-			then
+			if HasCasterEventForCast(castID, EVT_HIT) then
 				batchCount += 1
 				local record = GetBatchRecord()
 				record[1] = EVT_HIT
@@ -708,11 +664,7 @@ local function FireQueuedEvents()
 				batch[batchCount] = record
 			end
 
-			if moduleConfig
-				and moduleConfig.UseHit
-				and fastCastEvents
-				and fastCastEvents.Hit
-			then
+			if fastCastEvents and type(fastCastEvents.Hit) == "function" then
 				fastCastEvents.Hit(
 					cast,
 					result,
@@ -726,10 +678,7 @@ local function FireQueuedEvents()
 			local velocity = args[2]
 			local cosmetic = args[3]
 
-			if eventConfig
-				and eventConfig.UsePierced
-				and HasCasterEventForCast(castID, EVT_PIERCED)
-			then
+			if HasCasterEventForCast(castID, EVT_PIERCED) then
 				batchCount += 1
 				local record = GetBatchRecord()
 				record[1] = EVT_PIERCED
@@ -739,11 +688,7 @@ local function FireQueuedEvents()
 				batch[batchCount] = record
 			end
 
-			if moduleConfig
-				and moduleConfig.UsePierced
-				and fastCastEvents
-				and fastCastEvents.Pierced
-			then
+			if fastCastEvents and type(fastCastEvents.Pierced) == "function" then
 				fastCastEvents.Pierced(
 					cast,
 					result,
@@ -756,10 +701,7 @@ local function FireQueuedEvents()
 			-- Public/main-thread OnStep notifications are dispatched after the
 			-- movement batch. Worker-module OnStep runs synchronously before
 			-- movement in UpdateCasts so it can steer the current simulation step.
-			if eventConfig
-				and eventConfig.UseOnStep
-				and HasCasterEventForCast(castID, EVT_ON_STEP)
-			then
+			if HasCasterEventForCast(castID, EVT_ON_STEP) then
 				batchCount += 1
 				local record = GetBatchRecord()
 				record[1] = EVT_ON_STEP
@@ -778,10 +720,7 @@ local function FireQueuedEvents()
 
 			cast._Destroying = true
 
-			if eventConfig
-				and eventConfig.UseCastTerminating
-				and HasCasterEventForCast(castID, EVT_CAST_TERMINATING)
-			then
+			if HasCasterEventForCast(castID, EVT_CAST_TERMINATING) then
 				batchCount += 1
 				local record = GetBatchRecord()
 				record[1] = EVT_CAST_TERMINATING
@@ -928,22 +867,13 @@ end
 -- ============================================================================
 
 local function GetEventCallbacks(id: number)
-	local moduleConfig = casts_Data[id].FastCastEventsModuleConfig
 	local events = casts_Data[id].FastCastEvents
-
-	if not moduleConfig or not events then
+	if not events then
 		return nil, nil
 	end
 
-	local canPierce =
-		moduleConfig.UseCanPierce
-		and events.CanPierce
-		or nil
-
-	local terminating =
-		moduleConfig.UseCastTerminating
-		and events.CastTerminating
-		or nil
+	local canPierce = if type(events.CanPierce) == "function" then events.CanPierce else nil
+	local terminating = if type(events.CastTerminating) == "function" then events.CastTerminating else nil
 
 	return canPierce, terminating
 end
@@ -1315,16 +1245,9 @@ local function SimulateCast(
 		unitDirection
 	)
 
-	local eventConfig = casts_Data[id].FastCastEventsConfig
-	local moduleConfig = casts_Data[id].FastCastEventsModuleConfig
 	local moduleEvents = casts_Data[id].FastCastEvents
-	if (eventConfig and eventConfig.UseLengthChanged)
-		or (
-			moduleConfig
-			and moduleConfig.UseLengthChanged
-			and moduleEvents
-			and moduleEvents.LengthChanged
-		)
+	if HasCasterEventForCast(id, EVT_LENGTH_CHANGED)
+		or (moduleEvents and type(moduleEvents.LengthChanged) == "function")
 	then
 		QueueEvent(
 			id,
@@ -1518,11 +1441,7 @@ local function SimulateAlwaysHighFidelity(
 	)
 
 	local canPierce, castTerminatingfn = GetEventCallbacks(id)
-	local eventConfig = casts_Data[id].FastCastEventsModuleConfig
-	local canPierceEnabled =
-		canPierce ~= nil
-		and eventConfig ~= nil
-		and eventConfig.UseCanPierce == true
+	local canPierceEnabled = canPierce ~= nil
 	local endpoint =
 		resultOfCast
 		and resultOfCast.Position
@@ -1612,10 +1531,6 @@ function ParallelSimulation_Register(cast: any)
 	casts_Data[id].CancelHighResCast = false
 
 	casts_Data[id].Trajectory = cast.StateInfo.Trajectory
-
-	casts_Data[id].FastCastEventsModuleConfig = cast.StateInfo.FastCastEventsModuleConfig
-
-	casts_Data[id].FastCastEventsConfig = cast.StateInfo.FastCastEventsConfig
 
 	casts_Data[id].VisualizeCasts = cast.StateInfo.VisualizeCasts
 
@@ -1844,18 +1759,12 @@ local function UpdateCasts(delta: number)
 		cast._LastOffset = cast.Offset
 		cast._LastUserData = cast.UserData
 
-		local eventConfig = casts_Data[id].FastCastEventsConfig
-		local moduleConfig = casts_Data[id].FastCastEventsModuleConfig
 		local moduleEvents = casts_Data[id].FastCastEvents
 
 		-- Worker-module OnStep is synchronous and precedes movement so a module
 		-- can modify the active trajectory for this update. Do not queue it for
 		-- post-movement dispatch, which would steer only the next step.
-		if moduleConfig
-			and moduleConfig.UseOnStep
-			and moduleEvents
-			and type(moduleEvents.OnStep) == "function"
-		then
+		if moduleEvents and type(moduleEvents.OnStep) == "function" then
 			moduleEvents.OnStep(cast, delta)
 
 			-- Worker callbacks can edit the public trajectory properties directly.
@@ -1902,7 +1811,7 @@ local function UpdateCasts(delta: number)
 		end
 
 		-- Retain the separate public OnStep notification path, if configured.
-		if eventConfig and eventConfig.UseOnStep then
+		if HasCasterEventForCast(id, EVT_ON_STEP) then
 			QueueEvent(id, EVT_ON_STEP, delta)
 		end
 
@@ -2123,8 +2032,6 @@ function ParallelSimulation.SyncCast(
 	casts_Data[id].UserData = cast.UserData
 	casts_Data[id].HighFidelitySegmentSize = stateInfo.HighFidelitySegmentSize or 0.1
 	casts_Data[id].HighFidelityBehavior = stateInfo.HighFidelityBehavior or 0
-	casts_Data[id].FastCastEventsModuleConfig = stateInfo.FastCastEventsModuleConfig
-	casts_Data[id].FastCastEventsConfig = stateInfo.FastCastEventsConfig
 	casts_Data[id].VisualizeCasts = stateInfo.VisualizeCasts
 	casts_Data[id].VisualizeCastSettings = stateInfo.VisualizeCastSettings
 	casts_Data[id].RayInfo = rayInfo
