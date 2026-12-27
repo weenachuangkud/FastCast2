@@ -47,11 +47,7 @@ local function TerminateCast(cast: any, castTerminatingFunction: TypeDef.OnCastT
 	if cast._Destroying then return end
 	cast._Destroying = true
 
-	local FastCastEventsConfig = cast.StateInfo.FastCastEventsConfig
-	if FastCastEventsConfig
-		and FastCastEventsConfig.UseCastTerminating
-		and ParallelSimulation.HasCasterEvent(cast.CasterId, CASTER_EVENT_CAST_TERMINATING)
-	then
+	if ParallelSimulation.HasCasterEvent(cast.CasterId, CASTER_EVENT_CAST_TERMINATING) then
 		cast.Caster.Output:Fire(CASTER_EVENT_CAST_TERMINATING, cast)
 	end
 
@@ -80,25 +76,7 @@ local MutableCastFields = {
 		HighFidelityBehavior = true,
 		VisualizeCasts = true,
 
-		FastCastEventsConfig = {
-			UseLengthChanged = true,
-			UseHit = true,
-			UsePierced = true,
-			UseCastTerminating = true,
-			UseCanPierce = true,
-			UseCastFire = true,
-			UseOnStep = true,
-		},
-
-		FastCastEventsModuleConfig = {
-			UseLengthChanged = true,
-			UseHit = true,
-			UsePierced = true,
-			UseCastTerminating = true,
-			UseCanPierce = true,
-			UseCastFire = true,
-			UseOnStep = true,
-		},
+		MaxPiercesPerStep = true,
 
 		VisualizeCastSettings = {
 			Debug_SegmentColor = true,
@@ -257,13 +235,10 @@ function BaseCast:Raycast(casterId: number, Origin: Vector3, Direction: Vector3,
 	cast.CasterId = casterId
 	ParallelSimulation.Register(cast)
 	self.Actives[cast.ID] = cast
-	if Behavior.FastCastEventsConfig.UseCastFire then
+	if ParallelSimulation.HasCasterEvent(casterId, CASTER_EVENT_CAST_FIRE) then
 		SendCastFire(cast, Origin, Direction, Velocity, Behavior)
 	end
-	if Behavior.FastCastEventsModuleConfig
-		and Behavior.FastCastEventsModuleConfig.UseCastFire
-		and eventModule
-	then
+	if eventModule then
 		local moduleEvents = require(eventModule)
 		local castFire = type(moduleEvents) == "table" and moduleEvents.CastFire or nil
 		if type(castFire) == "function" then
@@ -286,13 +261,10 @@ function BaseCast:Blockcast(casterId: number, Origin: Vector3, Size: Vector3, Di
 	cast.CasterId = casterId
 	ParallelSimulation.Register(cast)
 	self.Actives[cast.ID] = cast
-	if Behavior.FastCastEventsConfig.UseCastFire then
+	if ParallelSimulation.HasCasterEvent(casterId, CASTER_EVENT_CAST_FIRE) then
 		SendCastFire(cast, Origin, Direction, Velocity, Behavior)
 	end
-	if Behavior.FastCastEventsModuleConfig
-		and Behavior.FastCastEventsModuleConfig.UseCastFire
-		and eventModule
-	then
+	if eventModule then
 		local moduleEvents = require(eventModule)
 		local castFire = type(moduleEvents) == "table" and moduleEvents.CastFire or nil
 		if type(castFire) == "function" then
@@ -315,13 +287,10 @@ function BaseCast:Spherecast(casterId: number, Origin: Vector3, Radius: number, 
 	cast.CasterId = casterId
 	ParallelSimulation.Register(cast)
 	self.Actives[cast.ID] = cast
-	if Behavior.FastCastEventsConfig.UseCastFire then
+	if ParallelSimulation.HasCasterEvent(casterId, CASTER_EVENT_CAST_FIRE) then
 		SendCastFire(cast, Origin, Direction, Velocity, Behavior)
 	end
-	if Behavior.FastCastEventsModuleConfig
-		and Behavior.FastCastEventsModuleConfig.UseCastFire
-		and eventModule
-	then
+	if eventModule then
 		local moduleEvents = require(eventModule)
 		local castFire = type(moduleEvents) == "table" and moduleEvents.CastFire or nil
 		if type(castFire) == "function" then
