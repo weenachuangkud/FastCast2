@@ -11,6 +11,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local FastCast = require(ReplicatedStorage:WaitForChild("FastCast2"))
 
 local Framework = require(script.Parent.Framework)
+local TestEventsModule = script.Parent:WaitForChild("TestEventsModule")
 
 local CAST_TYPES = { "Raycast", "Blockcast", "Spherecast" }
 local HIT_TIMEOUT = 5
@@ -18,6 +19,21 @@ local VISUALIZE_CASTS = true
 
 local arenaCounter = 0
 local runtimeInitialized = false
+local parallelRuntimeInitialized = false
+
+local function initializeParallelRuntime()
+	if parallelRuntimeInitialized then
+		return
+	end
+
+	if runtimeInitialized then
+		FastCast.DeInit()
+		runtimeInitialized = false
+	end
+
+	FastCast.InitParallel(2, "BulkMoveTo")
+	parallelRuntimeInitialized = true
+end
 
 local function initializeRuntime()
 	if runtimeInitialized then
@@ -28,16 +44,18 @@ local function initializeRuntime()
 	runtimeInitialized = true
 end
 
-local function createArena(expect: any): Folder
+local function createArena(expect: any?): Folder
 	arenaCounter += 1
 	local arena = Instance.new("Folder")
 	arena.Name = "FastCast2TestArena" .. arenaCounter
 	arena.Parent = workspace
-	expect.cleanup(function()
-		if arena.Parent then
-			arena:Destroy()
-		end
-	end)
+	if expect then
+		expect.cleanup(function()
+			if arena.Parent then
+				arena:Destroy()
+			end
+		end)
+	end
 	return arena
 end
 
@@ -82,6 +100,42 @@ local function makeBehavior(container: Instance): any
 	behavior.RaycastParams = params
 
 	return behavior
+end
+
+-- Use the matching WorldRoot query to verify test geometry is ready
+-- before involving a parallel worker.
+local function queryDirect(
+	castType: string,
+	origin: Vector3,
+	direction: Vector3,
+	params: RaycastParams
+): RaycastResult?
+	local displacement = direction.Unit * 20
+	if castType == "Blockcast" then
+		return workspace:Blockcast(CFrame.new(origin), Vector3.one, displacement, params)
+	elseif castType == "Spherecast" then
+		return workspace:Spherecast(origin, 0.5, displacement, params)
+	end
+	return workspace:Raycast(origin, displacement, params)
+end
+
+local function createParallelCaster(events: { [string]: any }?, expect: any?): any
+	initializeParallelRuntime()
+	local caster = FastCast.new()
+
+	for name, fn in events or {} do
+		caster[name] = fn
+	end
+
+	if expect then
+		expect.cleanup(function()
+			if caster.CasterId ~= nil and not caster._destroying then
+				caster:Destroy()
+			end
+		end)
+	end
+
+	return caster
 end
 
 local function fire(caster: any, castType: string, origin: Vector3, direction: Vector3, velocity: number, behavior: any)
@@ -221,6 +275,116 @@ local function registerSerialCastTypes(test: (string, any) -> ())
 		end)
 	end
 end
+
+-- IMPORTANT: Keep bounded retries for tests that depend on Roblox's spatial
+-- query/frame scheduling. These tests can be intermittent even with correct
+-- code; do not remove the retry policy or collapse it to one attempt. Every
+-- attempt must use a fresh scene and caster, clean them up, and still fail after
+-- all attempts if the expected behavior is never observed.
+local function retryParallel(
+	attempts: number,
+	delayBetweenAttempts: number,
+	runAttempt: (number) -> boolean
+): (boolean, string)
+	local lastFailure = "no attempt ran"
+	for attempt = 1, attempts do
+		local succeeded, failure = runAttempt(attempt)
+		if succeeded then
+			return true, failure or lastFailure
+		end
+		lastFailure = failure or ("attempt " .. tostring(attempt) .. " failed")
+		if attempt < attempts then
+			task.wait(delayBetweenAttempts)
+		end
+	end
+	return false, lastFailure
+end
+
+local function registerParallelCastTypes(test: (string, any) -> ())
+	for _, castType in CAST_TYPES do
+		test(castType .. " reaches a wall", function(expect)
+			-- Spatial-query readiness can be frame-dependent in Studio. Retry
+			-- with a fresh scene/caster, but first prove the matching direct query
+			-- can hit this attempt's wall. This keeps a missing FastCast hit
+			-- distinguishable from geometry that is not queryable yet.
+			local succeeded, lastFailure = retryParallel(3, 0.1, function(attempt)
+				local arena = createArena()
+				local wall = createWall(arena, Vector3.new(0, 0, -12), Vector3.new(50, 50, 2))
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+				behavior.HighFidelityBehavior = FastCast.HighFidelityBehavior.Always
+				behavior.HighFidelitySegmentSize = 1
+
+				local directResult = nil
+				local directReady = Framework.waitFor(function()
+					directResult = queryDirect(
+						castType,
+						Vector3.zero,
+						Vector3.new(0, 0, -1),
+						behavior.RaycastParams
+					)
+					return directResult ~= nil and directResult.Instance == wall
+				end, 1.5)
+
+				if not directReady then
+					local detail = string.format(
+						"attempt %d: direct %s query did not hit setup wall (instance=%s)",
+						attempt,
+						castType,
+						tostring(directResult and directResult.Instance)
+					)
+					arena:Destroy()
+					return false, detail
+				end
+
+				local hitInstance = nil
+				local terminated = false
+				local caster = createParallelCaster({
+					Hit = function(_, result)
+						hitInstance = result.Instance
+					end,
+					CastTerminating = function()
+						terminated = true
+					end,
+				})
+
+				fire(caster, castType, Vector3.zero, Vector3.new(0, 0, -1), 120, behavior)
+
+				local hitObserved = Framework.waitFor(function()
+					return hitInstance ~= nil
+				end, 1.5)
+				local terminationObserved = hitObserved and Framework.waitFor(function()
+					return terminated
+				end, 1.5)
+
+				local correctHit = hitObserved and hitInstance == wall
+				local detail = string.format(
+					"attempt %d: direct query=wall, FastCast hit=%s, terminated=%s",
+					attempt,
+					tostring(hitInstance),
+					tostring(terminated)
+				)
+
+				caster:Destroy()
+				Framework.waitFor(function()
+					return caster.CasterId == nil
+				end, 1)
+				arena:Destroy()
+
+				if not correctHit or not terminationObserved then
+					return false, detail
+				end
+				return true, detail
+			end)
+
+			expect.truthy(
+				succeeded,
+				castType .. " did not hit and terminate after 3 fresh attempts (" .. lastFailure .. ")"
+			)
+		end)
+	end
+end
+
 
 return function()
 	return {
@@ -1648,25 +1812,629 @@ return function()
 			end)
 		end),
 
-		Framework.describe("FastCastParallel", function(test)
-			test("initializes and synchronizes direct cast properties", function(expect)
+		Framework.describe("FastCast — Parallel-specific coverage", function(test)
+			-- Mark the start of tests that cover Parallel-specific behavior.
+			print("FASTCAST2 PARALLEL-ONLY TESTS")
+			registerParallelCastTypes(test)
+
+			test("CastFire exposes documented data for all cast variants", function(expect)
+				local arena = createArena(expect)
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+				behavior.MaxLifetime = 3
+				behavior.HighFidelitySegmentSize = 0.25
+				behavior.UserData = { TestTag = "parallel" }
+
+				local received = {}
+				local caster = createParallelCaster({
+					CastFire = function(cast)
+						received[cast.Type] = cast
+					end,
+				}, expect)
+				for _, castType in CAST_TYPES do
+					fire(caster, castType, Vector3.zero, Vector3.new(0, 0, -1), 120, behavior)
+				end
+
+				expect.truthy(
+					Framework.waitFor(function()
+						return received[FastCast.CastType.Raycast]
+							and received[FastCast.CastType.Blockcast]
+							and received[FastCast.CastType.Spherecast]
+					end, HIT_TIMEOUT),
+					"CastFire did not expose all three cast variants"
+				)
+
+				for _, castType in CAST_TYPES do
+					local cast = received[FastCast.CastType[castType]]
+					expect.truthy(cast, castType .. " cast data was missing")
+					expect.equal(cast.CasterId, caster.CasterId, castType .. " CasterId was wrong")
+					expect.equal(cast.Type, FastCast.CastType[castType], castType .. " type was wrong")
+					expect.equal(type(cast.ID), "number", castType .. " cast ID was not numeric")
+					expect.equal(cast.StateInfo.Trajectory.Origin, Vector3.zero, castType .. " origin was wrong")
+					expect.equal(
+						cast.StateInfo.Trajectory.InitialVelocity,
+						Vector3.new(0, 0, -120),
+						castType .. " initial velocity was wrong"
+					)
+					expect.equal(cast.StateInfo.Trajectory.Acceleration, behavior.Acceleration, castType .. " acceleration was wrong")
+					expect.equal(cast.StateInfo.MaxLifetime, behavior.MaxLifetime, castType .. " MaxLifetime was not copied")
+					expect.equal(cast.StateInfo.HighFidelitySegmentSize, 0.25, castType .. " segment size was not copied")
+					expect.equal(cast.UserData.TestTag, "parallel", castType .. " UserData was not copied")
+					expect.equal(cast.RayInfo.WorldRoot, workspace, castType .. " WorldRoot was wrong")
+					expect.equal(cast.RayInfo.MaxDistance, behavior.MaxDistance, castType .. " MaxDistance was wrong")
+					expect.equal(typeof(cast.RayInfo.Parameters), "RaycastParams", castType .. " RaycastParams was missing")
+					if castType == "Blockcast" then
+						expect.equal(cast.RayInfo.Size, Vector3.one, "Blockcast size was not exposed")
+					elseif castType == "Spherecast" then
+						expect.equal(cast.RayInfo.Radius, 0.5, "Spherecast radius was not exposed")
+					end
+					FastCast.TerminateCast(cast)
+				end
+
+				caster:Destroy()
+				arena:Destroy()
+			end)
+
+			test("one caster can fire again after its first shot terminates", function(expect)
+				local arena = createArena(expect)
+				local wall = createWall(arena, Vector3.new(0, 0, -12), Vector3.new(50, 50, 2))
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+
+				local castFireCount = 0
+				local hitCount = 0
+				local caster = createParallelCaster({
+					CastFire = function()
+						castFireCount += 1
+					end,
+					Hit = function(_, result)
+						if result.Instance == wall then
+							hitCount += 1
+						end
+					end,
+				}, expect)
+
+				-- Let the first shot finish before queueing more shots on the same caster.
+				caster:RaycastFire(Vector3.zero, Vector3.new(0, 0, -1), 120, behavior)
+				expect.truthy(
+					Framework.waitFor(function()
+						return castFireCount == 1 and hitCount == 1
+					end, HIT_TIMEOUT),
+					"the first shot did not fire and hit"
+				)
+
+				-- Fire repeatedly after a completed cast, including several requests in one frame.
+				for _ = 2, 5 do
+					caster:RaycastFire(Vector3.zero, Vector3.new(0, 0, -1), 120, behavior)
+				end
+
+				expect.truthy(
+					Framework.waitFor(function()
+						return castFireCount == 5 and hitCount == 5
+					end, HIT_TIMEOUT),
+					"subsequent shots were not all dispatched and hit the wall"
+				)
+				expect.equal(castFireCount, 5, "the same caster did not dispatch all five shots")
+				expect.equal(hitCount, 5, "the same caster did not register all five hits")
+
+				caster:Destroy()
+				arena:Destroy()
+			end)
+
+			test("multiple casters share runtime and route events by CasterId", function(expect)
+				local casterAId = nil
+				local casterBId = nil
+				local casterA = createParallelCaster({
+					CastFire = function(cast)
+						casterAId = cast.CasterId
+					end,
+				}, expect)
+				local casterB = createParallelCaster({
+					CastFire = function(cast)
+						casterBId = cast.CasterId
+					end,
+				}, expect)
+
+				local behavior = FastCast.newBehavior()
+				casterA:RaycastFire(Vector3.zero, Vector3.yAxis, 50, behavior)
+				casterB:RaycastFire(Vector3.zero, Vector3.xAxis, 50, behavior)
+
+				expect.truthy(Framework.waitFor(function()
+					return casterAId ~= nil and casterBId ~= nil
+				end, HIT_TIMEOUT), "CastFire events were not routed to both casters")
+				expect.equal(casterAId, casterA.CasterId, "caster A received another caster's event")
+				expect.equal(casterBId, casterB.CasterId, "caster B received another caster's event")
+				expect.truthy(casterA.CasterId ~= casterB.CasterId, "casters shared the same numeric ID")
+
+				casterA:Destroy()
+				expect.truthy(Framework.waitFor(function()
+					return casterA.CasterId == nil
+				end, HIT_TIMEOUT), "destroying caster A did not finish")
+
+				casterBId = nil
+				casterB:RaycastFire(Vector3.zero, Vector3.zAxis, 50, behavior)
+				expect.truthy(Framework.waitFor(function()
+					return casterBId ~= nil
+				end, HIT_TIMEOUT), "destroying caster A stopped the shared runtime")
+				expect.equal(casterBId, casterB.CasterId, "caster B stopped receiving its own events")
+
+				casterB:Destroy()
+			end)
+
+
+			test("PauseCast and ResumeCast freeze and resume worker simulation", function(expect)
+				local arena = createArena(expect)
+				local wall = createWall(arena, Vector3.new(0, 0, -12), Vector3.new(50, 50, 2))
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+				local firedCast = nil
+				local hitInstance = nil
+				local terminationCount = 0
+				local stepRuntime = nil
+
+				local caster = createParallelCaster({
+					OnStep = function(cast)
+						stepRuntime = cast.StateInfo.TotalRuntime
+					end,
+					CastFire = function(cast)
+						firedCast = cast
+						FastCast.PauseCast(cast)
+					end,
+					Hit = function(_, result)
+						hitInstance = result.Instance
+					end,
+					CastTerminating = function()
+						terminationCount += 1
+					end,
+				}, expect)
+
+				fire(caster, "Raycast", Vector3.zero, Vector3.new(0, 0, -1), 120, behavior)
+				expect.truthy(
+					Framework.waitFor(function()
+						return firedCast ~= nil
+					end, HIT_TIMEOUT),
+					"CastFire did not provide an active cast"
+				)
+
+				local runtimeAtPause = firedCast.StateInfo.TotalRuntime
+				task.wait(0.25)
+				expect.equal(hitInstance, nil, "paused cast continued to hit")
+				expect.equal(terminationCount, 0, "paused cast terminated while paused")
+				expect.equal(firedCast.StateInfo.TotalRuntime, runtimeAtPause, "paused cast runtime advanced")
+
+				FastCast.ResumeCast(firedCast)
+				expect.truthy(
+					Framework.waitFor(function()
+						return hitInstance ~= nil
+					end, HIT_TIMEOUT),
+					"cast did not resume after ResumeCast"
+				)
+				expect.equal(hitInstance, wall, "resumed cast hit the wrong instance")
+
+				caster:Destroy()
+				arena:Destroy()
+			end)
+
+			test("worker OnStep runs before movement and can steer a cast", function(expect)
+				local arena = createArena(expect)
+				local wall = createWall(arena, Vector3.new(0, 0, -12), Vector3.new(50, 50, 2))
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+				behavior.UserData = {
+					OnStepVelocity = Vector3.new(0, 0, -120),
+				}
+
+				local hitInstance = nil
+				local caster = createParallelCaster({
+					Hit = function(_, result)
+						hitInstance = result.Instance
+					end,
+				}, expect)
+				caster:SetFastCastEventsModule(TestEventsModule)
+				task.wait(0.25)
+
+				fire(caster, "Raycast", Vector3.zero, Vector3.yAxis, 120, behavior)
+
+				expect.truthy(
+					Framework.waitFor(function()
+						return hitInstance ~= nil
+					end, HIT_TIMEOUT),
+					"worker OnStep did not steer the cast into the wall"
+				)
+				expect.equal(hitInstance, wall, "OnStep steered the cast to the wrong instance")
+
+				caster:Destroy()
+				arena:Destroy()
+			end)
+
+			test("FastCast:SyncChangesToCast updates UserData used by worker OnStep", function(expect)
+				local arena = createArena(expect)
+				local wall = createWall(arena, Vector3.new(0, 0, -12), Vector3.new(50, 50, 2))
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+				behavior.UserData = {
+					OnStepVelocity = Vector3.yAxis * 120,
+				}
+
+				local hitInstance = nil
+				local caster: any
+				caster = createParallelCaster({
+					CastFire = function(cast)
+						-- Hold the cast until the updated UserData reaches the worker.
+						FastCast.PauseCast(cast)
+						cast.UserData = {
+							OnStepVelocity = Vector3.new(0, 0, -120),
+						}
+						FastCast:SyncChangesToCast(cast)
+						FastCast.ResumeCast(cast)
+					end,
+					Hit = function(_, result)
+						hitInstance = result.Instance
+					end,
+				}, expect)
+
+				caster:SetFastCastEventsModule(TestEventsModule)
+				task.wait(0.25)
+
+				fire(caster, "Raycast", Vector3.zero, Vector3.yAxis, 120, behavior)
+				expect.truthy(
+					Framework.waitFor(function()
+						return hitInstance ~= nil
+					end, HIT_TIMEOUT),
+					"worker OnStep did not receive the updated UserData"
+				)
+				expect.equal(hitInstance, wall, "updated UserData did not steer the cast to the wall")
+
+				caster:Destroy()
+				arena:Destroy()
+			end)
+			test("SetFastCastEventsModule forwards module events", function(expect)
+				local arena = createArena(expect)
+				createWall(arena, Vector3.new(0, 0, -12), Vector3.new(50, 50, 2))
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+				behavior.HighFidelityBehavior = FastCast.HighFidelityBehavior.Always
+				behavior.HighFidelitySegmentSize = 1
+
+				local signal = ReplicatedStorage:WaitForChild("FastCast2TestSignal") :: BindableEvent
+				local received = {}
+
+				local connection = signal.Event:Connect(function(name)
+					received[name] = true
+				end)
+
+				local caster = createParallelCaster(nil, expect)
+				caster:SetFastCastEventsModule(TestEventsModule)
+
+				-- Let the worker VMs receive the new events module.
+				task.wait(0.25)
+
+				-- Ensure the wall is visible to spatial queries before starting
+				-- the worker cast, so this test isolates module-event forwarding.
+				expect.truthy(
+					Framework.waitFor(function()
+						local result = workspace:Raycast(
+							Vector3.zero,
+							Vector3.new(0, 0, -20),
+							behavior.RaycastParams
+						)
+						return result ~= nil and result.Instance:IsDescendantOf(arena)
+					end, HIT_TIMEOUT),
+					"events-module test wall never became queryable"
+				)
+
+				fire(caster, "Raycast", Vector3.new(0, 0, 0), Vector3.new(0, 0, -1), 120, behavior)
+
+				expect.truthy(
+					Framework.waitFor(function()
+						return received.Hit == true
+					end, HIT_TIMEOUT),
+					"events module Hit never fired"
+				)
+
+				connection:Disconnect()
+				caster:Destroy()
+				arena:Destroy()
+			end)
+
+			test("FastCast:SyncChangesToCast preserves worker-owned runtime and trajectory references", function(expect)
+				local arena = createArena(expect)
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+				local firedCast = nil
+				local caster = createParallelCaster({
+					CastFire = function(cast)
+						firedCast = cast
+					end,
+				}, expect)
+
+				fire(caster, "Raycast", Vector3.zero, Vector3.yAxis, 60, behavior)
+				expect.truthy(Framework.waitFor(function()
+					return firedCast ~= nil
+				end, HIT_TIMEOUT), "parallel CastFire never ran")
+
+				local cast = firedCast :: any
+				local trajectory = cast.StateInfo.Trajectory
+				local totalRuntime = cast.StateInfo.TotalRuntime
+				local distanceCovered = cast.StateInfo.DistanceCovered
+
+				cast.Velocity = Vector3.new(0, 0, -100)
+				FastCast:SyncChangesToCast(cast)
+				task.wait(0.1)
+
+				expect.equal(cast.StateInfo.Trajectory, trajectory, "trajectory table reference changed")
+				expect.equal(cast.StateInfo.TotalRuntime, totalRuntime, "sync overwrote worker-owned runtime")
+				expect.equal(cast.StateInfo.DistanceCovered, distanceCovered, "sync overwrote worker-owned distance")
+				expect.near(cast.Velocity, Vector3.new(0, 0, -100), 1e-3, "trajectory change was not applied")
+
+				FastCast.TerminateCast(cast)
+				caster:Destroy()
+				arena:Destroy()
+			end)
+
+			test("FastCast:SyncChangesToCast refreshes the cached MaxDistance", function(expect)
+				local arena = createArena(expect)
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+
+				local firedCast = nil
+				local terminationCount = 0
+				local caster = createParallelCaster({
+					CastFire = function(cast)
+						firedCast = cast
+						FastCast.PauseCast(cast)
+					end,
+					CastTerminating = function()
+						terminationCount += 1
+					end,
+				}, expect)
+
+				fire(caster, "Raycast", Vector3.zero, Vector3.yAxis, 120, behavior)
+				expect.truthy(
+					Framework.waitFor(function()
+						return firedCast ~= nil
+					end, HIT_TIMEOUT),
+					"parallel CastFire never ran"
+				)
+
+				local cast = firedCast :: any
+				cast.RayInfo.MaxDistance = 1
+				FastCast:SyncChangesToCast(cast)
+				FastCast.ResumeCast(cast)
+
+				expect.truthy(
+					Framework.waitFor(function()
+						return terminationCount == 1
+					end, HIT_TIMEOUT),
+					"worker did not use the updated MaxDistance cache"
+				)
+
+				caster:Destroy()
+				arena:Destroy()
+			end)
+
+			test("FastCast:SyncChangesToCast updates MaxPiercesPerStep", function(expect)
+				local arena = createArena(expect)
+				local firstWall = createWall(arena, Vector3.new(0, 0, -5), Vector3.new(50, 50, 2))
+				local targetWall = createWall(arena, Vector3.new(0, 0, -12), Vector3.new(50, 50, 2))
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+				behavior.MaxPiercesPerStep = 1
+				behavior.UserData = {
+					PierceAll = true,
+					TerminalWall = targetWall,
+				}
+
+				local hitInstance = nil
+				local pierceCount = 0
+				local signal = ReplicatedStorage:WaitForChild("FastCast2TestSignal") :: BindableEvent
+				local connection = signal.Event:Connect(function(name, _cast, result)
+					if name == "Pierced" and typeof(result) == "RaycastResult" then
+						pierceCount += 1
+					elseif name == "Hit" and typeof(result) == "RaycastResult" then
+						hitInstance = result.Instance
+					end
+				end)
+
+				local caster = createParallelCaster({
+					CastFire = function(cast)
+						-- Pause before the first simulation step so the updated limit
+						-- must reach the worker before it performs its first cast.
+						FastCast.PauseCast(cast)
+						cast.StateInfo.MaxPiercesPerStep = 2
+						cast.Velocity = Vector3.new(0, 0, -1200)
+						FastCast:SyncChangesToCast(cast)
+						FastCast.ResumeCast(cast)
+					end,
+				}, expect)
+				caster:SetFastCastEventsModule(TestEventsModule)
+				task.wait(0.25)
+
+				fire(caster, "Raycast", Vector3.zero, Vector3.new(0, 0, -1), 0, behavior)
+				expect.truthy(
+					Framework.waitFor(function()
+						return hitInstance ~= nil
+					end, HIT_TIMEOUT),
+					"worker did not apply the updated MaxPiercesPerStep"
+				)
+				expect.equal(hitInstance, targetWall, "updated pierce limit hit the wrong wall")
+				expect.equal(pierceCount, 1, "updated pierce limit did not report exactly one pierced wall")
+
+				connection:Disconnect()
+				caster:Destroy()
+				arena:Destroy()
+			end)
+
+			test("parallel event batches preserve arguments for multiple casts", function(expect)
+				local arena = createArena(expect)
+				local firstWall = createWall(arena, Vector3.new(0, 0, -12), Vector3.new(50, 50, 2))
+				local secondWall = createWall(arena, Vector3.new(100, 0, -12), Vector3.new(50, 50, 2))
+				local container = createContainer(arena)
+				local firstBehavior = makeBehavior(container)
+				firstBehavior.UserData = { Tag = "first" }
+				local secondBehavior = makeBehavior(container)
+				secondBehavior.UserData = { Tag = "second" }
+
+				local received = {}
+				local caster = createParallelCaster(nil, expect)
+				local connection = caster.Hit:Connect(function(cast, result)
+					received[cast.UserData.Tag] = result.Instance
+				end)
+
+				-- Queue both requests back-to-back so their output records can share
+				-- the worker's pooled event batch.
+				fire(caster, "Raycast", Vector3.zero, Vector3.new(0, 0, -1), 120, firstBehavior)
+				fire(caster, "Raycast", Vector3.new(100, 0, 0), Vector3.new(0, 0, -1), 120, secondBehavior)
+
+				expect.truthy(
+					Framework.waitFor(function()
+						return received.first ~= nil and received.second ~= nil
+					end, HIT_TIMEOUT),
+					"both casts did not deliver Hit events"
+				)
+				expect.equal(received.first, firstWall, "first cast received another cast's event arguments")
+				expect.equal(received.second, secondWall, "second cast received another cast's event arguments")
+
+				connection:Disconnect()
+				caster:Destroy()
+				arena:Destroy()
+			end)
+
+			test("Destroying a caster preserves cast data for CastTerminating listeners", function(expect)
+				local arena = createArena(expect)
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+				local firedCast = nil
+				local terminatingCast = nil
+
+				local caster = createParallelCaster({
+					CastFire = function(cast)
+						firedCast = cast
+						FastCast.PauseCast(cast)
+					end,
+					CastTerminating = function(cast)
+						terminatingCast = cast
+					end,
+				}, expect)
+
+				fire(caster, "Raycast", Vector3.zero, Vector3.yAxis, 0, behavior)
+				expect.truthy(
+					Framework.waitFor(function()
+						return firedCast ~= nil
+					end, HIT_TIMEOUT),
+					"parallel CastFire never ran"
+				)
+
+				caster:Destroy()
+				expect.truthy(
+					Framework.waitFor(function()
+						return terminatingCast ~= nil
+					end, HIT_TIMEOUT),
+					"Destroying the caster did not dispatch CastTerminating"
+				)
+				expect.equal(terminatingCast.ID, firedCast.ID, "CastTerminating received the wrong cast")
+				expect.truthy(terminatingCast.RayInfo ~= nil, "CastTerminating received a cleared cast table")
+				expect.truthy(terminatingCast.StateInfo ~= nil, "CastTerminating lost cast state before dispatch")
+
+				arena:Destroy()
+			end)
+
+			test("FastCast:SyncChangesToCast does not error", function(expect)
+				local arena = createArena(expect)
+				local container = createContainer(arena)
+				local behavior = makeBehavior(container)
+
+				local firedCast = nil
+				local caster = createParallelCaster({
+					CastFire = function(cast)
+						firedCast = cast
+					end,
+				}, expect)
+
+				fire(caster, "Raycast", Vector3.new(0, 0, 0), Vector3.new(0, 1, 0), 60, behavior)
+				expect.truthy(
+					Framework.waitFor(function()
+						return firedCast ~= nil
+					end, HIT_TIMEOUT),
+					"parallel CastFire never ran"
+				)
+
+				local cast = firedCast :: any
+				cast.Position = Vector3.new(10, 10, 10)
+				FastCast:SyncChangesToCast(cast)
+				task.wait(0.1)
+
+				expect.near(cast.Position, Vector3.new(10, 10, 10), 1e-3, "sync changed the local cast")
+
+				FastCast.TerminateCast(cast)
+				caster:Destroy()
+				arena:Destroy()
+			end)
+
+			test("DestroyVMs tears down workers and Init recreates the runtime", function(expect)
+				local caster = createParallelCaster({
+					CastFire = function()
+					end,
+				}, expect)
+				local behavior = FastCast.newBehavior()
+				behavior.VisualizeCasts = true
+				behavior.VisualizeCastSettings.Debug_RayLifetime = 60
+				behavior.VisualizeCastSettings.Debug_HitLifetime = 60
+
+				-- Start from an empty folder so this test can prove the active cast
+				-- creates adornments that DestroyVMs must remove.
+				local visualizationFolder = workspace.Terrain:FindFirstChild("FastCastVisualizationObjects")
+				if visualizationFolder then
+					visualizationFolder:Destroy()
+				end
+
+				caster:RaycastFire(Vector3.zero, Vector3.yAxis, 60, behavior)
+				expect.truthy(Framework.waitFor(function()
+					local folder = workspace.Terrain:FindFirstChild("FastCastVisualizationObjects")
+					return folder ~= nil and #folder:GetChildren() > 0
+				end, HIT_TIMEOUT), "active cast did not create debug visualization adornments")
+
 				FastCast.DeInit()
-				runtimeInitialized = false
+				parallelRuntimeInitialized = false
+				expect.equal(
+					workspace.Terrain:FindFirstChild("FastCastVisualizationObjects"),
+					nil,
+					"DestroyVMs did not remove debug visualization adornments"
+				)
+				expect.equal(caster.CasterId ~= nil, true, "DestroyVMs destroyed the caster object")
+
+				local ok = pcall(function()
+					caster:RaycastFire(Vector3.zero, Vector3.yAxis, 60, behavior)
+				end)
+				expect.equal(ok, false, "casts should require Init after DestroyVMs")
+
+				FastCast.InitParallel(2, "BulkMoveTo")
+				parallelRuntimeInitialized = true
+				local receivedCast = nil
+				caster.CastFire:Connect(function(cast)
+					receivedCast = cast
+				end)
+				caster:RaycastFire(Vector3.zero, Vector3.yAxis, 60, behavior)
+				expect.truthy(Framework.waitFor(function()
+					return receivedCast ~= nil
+				end, HIT_TIMEOUT), "existing caster could not fire after runtime reinitialization")
+
+				caster:Destroy()
+			end)
+			test("initializes and synchronizes direct cast properties", function(expect)
 				expect.cleanup(function()
 					FastCast.DeInit()
-					runtimeInitialized = false
+					parallelRuntimeInitialized = false
 					FastCast.Init()
 					runtimeInitialized = true
 				end)
-
-				FastCast.InitParallel(2, "BulkMoveTo")
+				initializeParallelRuntime()
 				local arena = createArena(expect)
 				local container = createContainer(arena)
 				local behavior = FastCast.newBehavior()
 				behavior.MaxDistance = 100000
 				behavior.Acceleration = Vector3.zero
 				behavior.CosmeticBulletContainer = container
-				behavior.FastCastEventsConfig.UseOnStep = true
 
 				local castData = nil
 				local observedTrajectory = false
