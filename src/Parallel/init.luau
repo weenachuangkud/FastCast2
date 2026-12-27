@@ -346,6 +346,13 @@ local function TrackCast(cast: any)
 		TrackedCasts[actor] = workerCasts
 	end
 	workerCasts[cast.ID] = cast
+
+	if cast._LastMaxDistance == nil then
+		cast._LastMaxDistance = cast.RayInfo.MaxDistance
+	end
+	if cast._LastMaxPiercesPerStep == nil then
+		cast._LastMaxPiercesPerStep = cast.StateInfo.MaxPiercesPerStep
+	end
 end
 
 local function SyncTrackedCasts()
@@ -376,6 +383,18 @@ local function SyncTrackedCasts()
 			if cast.UserData ~= cast._LastUserData then
 				changedFields.UserData = true
 				cast._LastUserData = cast.UserData
+			end
+
+			local maxDistance = cast.RayInfo.MaxDistance
+			if maxDistance ~= cast._LastMaxDistance then
+				changedFields.RayInfo = true
+				cast._LastMaxDistance = maxDistance
+			end
+
+			local maxPiercesPerStep = cast.StateInfo.MaxPiercesPerStep
+			if maxPiercesPerStep ~= cast._LastMaxPiercesPerStep then
+				changedFields.StateInfo = true
+				cast._LastMaxPiercesPerStep = maxPiercesPerStep
 			end
 
 			if next(changedFields) then
