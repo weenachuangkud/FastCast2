@@ -2057,17 +2057,11 @@ return function()
 				}
 
 				local hitInstance = nil
-				local caster: any
-				caster = createParallelCaster({
+				local firedCast = nil
+				local caster = createParallelCaster({
 					CastFire = function(cast)
-						-- Hold the cast until the updated UserData reaches the worker.
+						firedCast = cast
 						FastCast.PauseCast(cast)
-						cast.UserData = {
-							OnStepVelocity = Vector3.new(0, 0, -120),
-						}
-												-- Let PreSimulation forward the updated UserData before resuming.
-						task.wait()
-						FastCast.ResumeCast(cast)
 					end,
 					Hit = function(_, result)
 						hitInstance = result.Instance
@@ -2078,6 +2072,17 @@ return function()
 				task.wait(0.25)
 
 				fire(caster, "Raycast", Vector3.zero, Vector3.yAxis, 120, behavior)
+				expect.truthy(Framework.waitFor(function()
+					return firedCast ~= nil
+				end, HIT_TIMEOUT), "CastFire did not provide the paused cast")
+
+				firedCast.UserData = {
+					OnStepVelocity = Vector3.new(0, 0, -120),
+				}
+				-- Wait for automatic PreSimulation sync before resuming.
+				task.wait()
+				FastCast.ResumeCast(firedCast)
+
 				expect.truthy(
 					Framework.waitFor(function()
 						return hitInstance ~= nil
@@ -2089,6 +2094,7 @@ return function()
 				caster:Destroy()
 				arena:Destroy()
 			end)
+
 			test("SetFastCastEventsModule forwards module events", function(expect)
 				local arena = createArena(expect)
 				createWall(arena, Vector3.new(0, 0, -12), Vector3.new(50, 50, 2))
@@ -2238,22 +2244,27 @@ return function()
 					end
 				end)
 
+				local firedCast = nil
 				local caster = createParallelCaster({
 					CastFire = function(cast)
-						-- Pause before the first simulation step so the updated limit
-						-- must reach the worker before it performs its first cast.
+						firedCast = cast
 						FastCast.PauseCast(cast)
-						cast.StateInfo.MaxPiercesPerStep = 2
-						cast.Velocity = Vector3.new(0, 0, -1200)
-												-- Velocity is tracked; the snapshot also includes MaxPiercesPerStep.
-						task.wait()
-						FastCast.ResumeCast(cast)
 					end,
 				}, expect)
 				caster:SetFastCastEventsModule(TestEventsModule)
 				task.wait(0.25)
 
 				fire(caster, "Raycast", Vector3.zero, Vector3.new(0, 0, -1), 0, behavior)
+				expect.truthy(Framework.waitFor(function()
+					return firedCast ~= nil
+				end, HIT_TIMEOUT), "CastFire did not provide the paused cast")
+
+				firedCast.StateInfo.MaxPiercesPerStep = 2
+				firedCast.Velocity = Vector3.new(0, 0, -1200)
+				-- Velocity is tracked; the worker snapshot also includes MaxPiercesPerStep.
+				task.wait()
+				FastCast.ResumeCast(firedCast)
+
 				expect.truthy(
 					Framework.waitFor(function()
 						return hitInstance ~= nil
