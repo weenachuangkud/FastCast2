@@ -121,6 +121,9 @@ local EVENT_TYPE_PIERCED = 3
 local EVENT_TYPE_CAST_TERMINATING = 4
 local EVENT_TYPE_ON_STEP = 5
 local EVENT_TYPE_CAST_FIRE = 6
+local EVENT_TYPE_BATCH = 7
+local EVENT_TYPE_CASTER_DESTROYED = 8
+local EVENT_TYPE_CAST_REMOVED = 9
 
 local SIGNAL_EVENT_TYPES = {
 	CastFire = EVENT_TYPE_CAST_FIRE,
@@ -144,7 +147,8 @@ local OUTPUT_EVENT_NAMES = {
 	[2] = "Hit",
 	[3] = "Pierced",
 	[4] = "CastTerminating",
-	[5] = "OnStep"
+	[5] = "OnStep",
+	[6] = "CastFire"
 }
 
 --[[
@@ -400,7 +404,7 @@ end
 local function DispatchOutputBatch(batch)
 	for i = 1, #batch do
 		local record = batch[i]
-		if record[1] == 6 then
+		if record[1] == EVENT_TYPE_CAST_REMOVED then
 			UntrackCast(record[2])
 			continue
 		end
@@ -758,20 +762,21 @@ function FastCast.Init(
 		FastCastModule = script
 	}
 
-	ParallelDispatcher = newDispatcher.new(numWorkers, data, function(eventName: string, ...)
-		if eventName == "Batch" then
+	ParallelDispatcher = newDispatcher.new(numWorkers, data, function(eventType: number, ...)
+		if eventType == EVENT_TYPE_BATCH then
 			DispatchOutputBatch(...)
 			return
 		end
 
-		if eventName == "CasterDestroyed" then
+		if eventType == EVENT_TYPE_CASTER_DESTROYED then
 			HandleCasterDestroyed(...)
 			return
 		end
 
 		local cast = select(1, ...)
 		local caster = cast and CasterRegistry[cast.CasterId]
-		local signal = caster and caster[eventName]
+		local signalName = OUTPUT_EVENT_NAMES[eventType]
+		local signal = caster and signalName and caster[signalName]
 		if Signal.is(signal) then
 			if signal:HasListeners() then
 				TrackCast(cast)
@@ -1169,7 +1174,7 @@ function FastCast.TerminateCast(cast: vaildcast)
 
 	local eventsCfg = cast.StateInfo and cast.StateInfo.FastCastEventsConfig
 	if eventsCfg and eventsCfg.UseCastTerminating then
-		caster.Output:Fire("CastTerminating", cast)
+		caster.Output:Fire(EVENT_TYPE_CAST_TERMINATING, cast)
 	end
 
 	caster.Actor:SendMessage("Cleanup", cast.ID)
