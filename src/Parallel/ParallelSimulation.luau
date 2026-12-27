@@ -11,7 +11,7 @@ local RS = game:GetService("RunService")
 local FastCastModule = script.Parent
 
 local TypeDef = require(FastCastModule:WaitForChild("TypeDefinitions"))
-local Config = require(FastCastModule:WaitForChild("Config"))
+local Config = require(FastCastModule.Parent:WaitForChild("Config"))
 
 local DebugLogging = Config.DebugLogging
 local CAST_TYPE_RAYCAST = 1
