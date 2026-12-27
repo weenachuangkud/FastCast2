@@ -17,6 +17,7 @@ local CAST_TYPE_SPHERECAST = 3
 
 local CASTER_EVENT_CAST_TERMINATING = 4
 local CASTER_EVENT_CAST_FIRE = 6
+local CASTER_EVENT_CASTER_DESTROYED = 8
 
 local BaseCast = {}
 BaseCast.__index = BaseCast
@@ -38,7 +39,7 @@ local function SendCastFire(
 	behavior: TypeDef.FastCastBehavior
 )
 	if ParallelSimulation.HasCasterEvent(cast.CasterId, CASTER_EVENT_CAST_FIRE) then
-		(cast.Caster :: any).Output:Fire("CastFire", cast, origin, direction, velocity, behavior)
+		(cast.Caster :: any).Output:Fire(CASTER_EVENT_CAST_FIRE, cast, origin, direction, velocity, behavior)
 	end
 end
 
@@ -51,7 +52,7 @@ local function TerminateCast(cast: any, castTerminatingFunction: TypeDef.OnCastT
 		and FastCastEventsConfig.UseCastTerminating
 		and ParallelSimulation.HasCasterEvent(cast.CasterId, CASTER_EVENT_CAST_TERMINATING)
 	then
-		cast.Caster.Output:Fire("CastTerminating", cast)
+		cast.Caster.Output:Fire(CASTER_EVENT_CAST_TERMINATING, cast)
 	end
 
 	if castTerminatingFunction then
@@ -365,7 +366,7 @@ function BaseCast:DestroyCaster(casterId: number)
 	end
 
 	ParallelSimulation.UnregisterCaster(casterId)
-	Output:Fire("CasterDestroyed", casterId)
+	Output:Fire(CASTER_EVENT_CASTER_DESTROYED, casterId)
 end
 
 function BaseCast:Destroy()
