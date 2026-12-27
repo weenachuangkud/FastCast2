@@ -284,7 +284,7 @@ end
 local function retryParallel(
 	attempts: number,
 	delayBetweenAttempts: number,
-	runAttempt: (number) -> boolean
+	runAttempt: (number) -> (boolean, string?)
 ): (boolean, string)
 	local lastFailure = "no attempt ran"
 	for attempt = 1, attempts do
@@ -308,7 +308,7 @@ local function registerParallelCastTypes(test: (string, any) -> ())
 			-- can hit this attempt's wall. This keeps a missing FastCast hit
 			-- distinguishable from geometry that is not queryable yet.
 			local succeeded, lastFailure = retryParallel(3, 0.1, function(attempt)
-				local arena = createArena()
+				local arena = createArena(expect)
 				local wall = createWall(arena, Vector3.new(0, 0, -12), Vector3.new(50, 50, 2))
 				local container = createContainer(arena)
 				local behavior = makeBehavior(container)
@@ -346,7 +346,7 @@ local function registerParallelCastTypes(test: (string, any) -> ())
 					CastTerminating = function()
 						terminated = true
 					end,
-				})
+				}, expect)
 
 				fire(caster, castType, Vector3.zero, Vector3.new(0, 0, -1), 120, behavior)
 
