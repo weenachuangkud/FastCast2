@@ -73,22 +73,6 @@ function ActiveCast.createCastData(
 			HighFidelityBehavior = behavior.HighFidelityBehavior,
 			IsActivelyResimulating = false,
 			CancelHighResCast = false,
-			FastCastEventsConfig = _parallel and {
-				UseLengthChanged = behavior.FastCastEventsConfig.UseLengthChanged,
-				UseHit = behavior.FastCastEventsConfig.UseHit,
-				UsePierced = behavior.FastCastEventsConfig.UsePierced,
-				UseCastTerminating = behavior.FastCastEventsConfig.UseCastTerminating,
-				UseCanPierce = behavior.FastCastEventsConfig.UseCanPierce,
-				UseOnStep = behavior.FastCastEventsConfig.UseOnStep
-			} or nil,
-			FastCastEventsModuleConfig = _parallel and {
-				UseLengthChanged = behavior.FastCastEventsModuleConfig.UseLengthChanged,
-				UseHit = behavior.FastCastEventsModuleConfig.UseHit,
-				UsePierced = behavior.FastCastEventsModuleConfig.UsePierced,
-				UseCastTerminating = behavior.FastCastEventsModuleConfig.UseCastTerminating,
-				UseCanPierce = behavior.FastCastEventsModuleConfig.UseCanPierce,
-				UseOnStep = behavior.FastCastEventsModuleConfig.UseOnStep
-			} or nil,
 			Trajectory = {
 				StartTime = 0,
 				EndTime = -1,
