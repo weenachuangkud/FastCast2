@@ -54,8 +54,9 @@ local function TerminateCast(cast: any, castTerminatingFunction: TypeDef.OnCastT
 	if castTerminatingFunction then
 		castTerminatingFunction((cast :: any))
 	end
-	
-	table.clear(cast :: any)
+
+	-- Output events are delivered asynchronously. Keep the cast data intact
+	-- so CastTerminating listeners can still inspect it after caster destruction.
 end
 
 -- Only fields listed here are copied from the source cast to the worker cast.
