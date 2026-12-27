@@ -1988,7 +1988,7 @@ function ParallelSimulation.SyncCast(
 		return
 	end
 
-	if changedFields then
+	if changedFields and (changedFields.Position or changedFields.Velocity or changedFields.Acceleration) then
 		local trajectory = casts_Data[id].Trajectory
 		local elapsed = casts_Data[id].TotalRunTime - trajectory.StartTime
 		local currentPosition = GetPositionAtTime(
