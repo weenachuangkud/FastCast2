@@ -2047,7 +2047,7 @@ return function()
 				arena:Destroy()
 			end)
 
-			test("FastCast:SyncChangesToCast updates UserData used by worker OnStep", function(expect)
+			test("UserData changes are synchronized to worker OnStep", function(expect)
 				local arena = createArena(expect)
 				local wall = createWall(arena, Vector3.new(0, 0, -12), Vector3.new(50, 50, 2))
 				local container = createContainer(arena)
@@ -2065,7 +2065,8 @@ return function()
 						cast.UserData = {
 							OnStepVelocity = Vector3.new(0, 0, -120),
 						}
-						FastCast:SyncChangesToCast(cast)
+												-- Let PreSimulation forward the updated UserData before resuming.
+						task.wait()
 						FastCast.ResumeCast(cast)
 					end,
 					Hit = function(_, result)
@@ -2137,7 +2138,7 @@ return function()
 				arena:Destroy()
 			end)
 
-			test("FastCast:SyncChangesToCast preserves worker-owned runtime and trajectory references", function(expect)
+			test("direct trajectory changes preserve worker-owned runtime and trajectory references", function(expect)
 				local arena = createArena(expect)
 				local container = createContainer(arena)
 				local behavior = makeBehavior(container)
@@ -2159,20 +2160,19 @@ return function()
 				local distanceCovered = cast.StateInfo.DistanceCovered
 
 				cast.Velocity = Vector3.new(0, 0, -100)
-				FastCast:SyncChangesToCast(cast)
-				task.wait(0.1)
+								task.wait(0.1)
 
 				expect.equal(cast.StateInfo.Trajectory, trajectory, "trajectory table reference changed")
-				expect.equal(cast.StateInfo.TotalRuntime, totalRuntime, "sync overwrote worker-owned runtime")
-				expect.equal(cast.StateInfo.DistanceCovered, distanceCovered, "sync overwrote worker-owned distance")
-				expect.near(cast.Velocity, Vector3.new(0, 0, -100), 1e-3, "trajectory change was not applied")
+				expect.equal(cast.StateInfo.TotalRuntime, totalRuntime, "automatic sync overwrote worker-owned runtime")
+				expect.equal(cast.StateInfo.DistanceCovered, distanceCovered, "automatic sync overwrote worker-owned distance")
+				expect.near(cast.Velocity, Vector3.new(0, 0, -100), 1e-3, "automatic trajectory sync was not applied")
 
 				FastCast.TerminateCast(cast)
 				caster:Destroy()
 				arena:Destroy()
 			end)
 
-			test("FastCast:SyncChangesToCast refreshes the cached MaxDistance", function(expect)
+			test("RayInfo changes are synchronized to worker MaxDistance", function(expect)
 				local arena = createArena(expect)
 				local container = createContainer(arena)
 				local behavior = makeBehavior(container)
@@ -2199,21 +2199,23 @@ return function()
 
 				local cast = firedCast :: any
 				cast.RayInfo.MaxDistance = 1
-				FastCast:SyncChangesToCast(cast)
+								-- A tracked UserData change also sends the current RayInfo snapshot.
+				cast.UserData = {}
+				task.wait()
 				FastCast.ResumeCast(cast)
 
 				expect.truthy(
 					Framework.waitFor(function()
 						return terminationCount == 1
 					end, HIT_TIMEOUT),
-					"worker did not use the updated MaxDistance cache"
+					"worker did not use the automatically synchronized MaxDistance"
 				)
 
 				caster:Destroy()
 				arena:Destroy()
 			end)
 
-			test("FastCast:SyncChangesToCast updates MaxPiercesPerStep", function(expect)
+			test("MaxPiercesPerStep changes are synchronized to the worker", function(expect)
 				local arena = createArena(expect)
 				local firstWall = createWall(arena, Vector3.new(0, 0, -5), Vector3.new(50, 50, 2))
 				local targetWall = createWall(arena, Vector3.new(0, 0, -12), Vector3.new(50, 50, 2))
@@ -2243,7 +2245,8 @@ return function()
 						FastCast.PauseCast(cast)
 						cast.StateInfo.MaxPiercesPerStep = 2
 						cast.Velocity = Vector3.new(0, 0, -1200)
-						FastCast:SyncChangesToCast(cast)
+												-- Velocity is tracked; the snapshot also includes MaxPiercesPerStep.
+						task.wait()
 						FastCast.ResumeCast(cast)
 					end,
 				}, expect)
@@ -2255,7 +2258,7 @@ return function()
 					Framework.waitFor(function()
 						return hitInstance ~= nil
 					end, HIT_TIMEOUT),
-					"worker did not apply the updated MaxPiercesPerStep"
+					"worker did not apply the automatically synchronized MaxPiercesPerStep"
 				)
 				expect.equal(hitInstance, targetWall, "updated pierce limit hit the wrong wall")
 				expect.equal(pierceCount, 1, "updated pierce limit did not report exactly one pierced wall")
@@ -2339,7 +2342,7 @@ return function()
 				arena:Destroy()
 			end)
 
-			test("FastCast:SyncChangesToCast does not error", function(expect)
+			test("direct position changes are synchronized to the worker", function(expect)
 				local arena = createArena(expect)
 				local container = createContainer(arena)
 				local behavior = makeBehavior(container)
@@ -2361,10 +2364,9 @@ return function()
 
 				local cast = firedCast :: any
 				cast.Position = Vector3.new(10, 10, 10)
-				FastCast:SyncChangesToCast(cast)
-				task.wait(0.1)
+								task.wait(0.1)
 
-				expect.near(cast.Position, Vector3.new(10, 10, 10), 1e-3, "sync changed the local cast")
+				expect.near(cast.Position, Vector3.new(10, 10, 10), 1e-3, "automatic synchronization changed the local cast")
 
 				FastCast.TerminateCast(cast)
 				caster:Destroy()
